@@ -87,9 +87,21 @@ for(const answer of ['yes','no','always','unknown',null])test(`permission answer
   assert.deepEqual(q.options,choices.slice(0,2));
 });
 test('does not supply API tokens or runtime injection variables to ACP',async t=>{
-  const childBehavior=`if(m.method==='initialize')for(const k of Object.keys(process.env))
-    assert.ok(['path','pathext','home','userprofile','systemroot','windir','tmp','temp','tmpdir','appdata','localappdata','lang','lc_all','lc_ctype','xdg_runtime_dir','dbus_session_bus_address','__cf_user_text_encoding','systemdrive','comspec','homedrive','homepath','logname','user','username','shell','xdg_config_home','xdg_data_home','xdg_cache_home'].includes(k.toLowerCase()));`;
-  await fakeAgent(t,childBehavior);
+  const injected=['FAKE_TEST_API_TOKEN','NODE_OPTIONS','USERDOMAIN','LOGONSERVER'];
+  const previous=injected.map(k=>process.env[k]);
+  try {
+    for(const k of injected)process.env[k]=k==='NODE_OPTIONS'?'--no-warnings':'synthetic-test-value';
+    const childBehavior=`if(m.method==='initialize')for(const k of Object.keys(process.env)) {
+      if(process.platform==='win32' && ['userdomain','logonserver'].includes(k.toLowerCase())) {assert.equal(process.env[k],'');continue;}
+      assert.ok(['path','pathext','home','userprofile','systemroot','windir','tmp','temp','tmpdir','appdata','localappdata','lang','lc_all','lc_ctype','xdg_runtime_dir','dbus_session_bus_address','__cf_user_text_encoding','systemdrive','homedrive','homepath','logname','user','username','xdg_config_home','xdg_data_home','xdg_cache_home'].includes(k.toLowerCase()));
+    }`;
+    await fakeAgent(t,childBehavior);
+  }finally{injected.forEach((k,i)=>{if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];});}
+});
+test('awaiting close includes OS child termination before its working directory can be removed',async t=>{
+  let closed=false;
+  const client=await fakeAgent(t,'',{},child=>child.once('close',()=>{closed=true;}));
+  await client.close();assert.equal(closed,true);
 });
 test('abort sends bound cancellation, rejects pending turn, and terminates child without answering',async t=>{
   const controller=new AbortController();let exit;
@@ -134,7 +146,7 @@ test('rejects premature completion while human consent is outstanding', async t=
 });
 for (const [label,tool,shown] of [
   ['exact command and cwd',{kind:'execute',rawInput:{command:'git status --short',cwd:'/review'}},['git status --short','/review']],
-  ['implicit command cwd',{kind:'execute',rawInput:{command:'git status'}},['git status',process.cwd()]],
+  ['implicit command cwd',{kind:'execute',rawInput:{command:'git status'}},['git status','Working directory (session default): ']],
   ['unexplained parameter',{kind:'execute',rawInput:{command:'git status',unrelated:'not-for-display'}},null],
   ['relative cwd',{kind:'execute',rawInput:{command:'git status',cwd:'elsewhere'}},null],
   ['invisible command',{kind:'execute',rawInput:{command:'echo a\u200bb'}},null],
@@ -151,9 +163,12 @@ for (const [label,tool,shown] of [
   ['hidden second action',{kind:'edit',content:[{type:'diff',path:'/docs/changes.txt',oldText:'a',newText:'b'},{type:'terminal',terminalId:'hidden'}]},null],
 ]) test(`permission review: ${label}`,async t=>{
   const behavior=permissionTurn.replace("kind:'read',rawInput:{path:'/notes.txt'},locations:[{path:'/notes.txt'}]",Object.entries(tool).map(([k,v])=>k+':'+JSON.stringify(v)).join(','));
-  let called=0;const c=await fakeAgent(t,behavior,{onPermission:q=>{called++;assert.ok(shown?.every(s=>q.summary.includes(s)));assert.ok(!q.summary.includes('not-for-display'));return 'yes';}});
+  const reviews=[];const c=await fakeAgent(t,behavior,{onPermission:q=>{reviews.push(q.summary);return 'yes';}});
   assert.deepEqual(JSON.parse(await c.prompt('b','test')),shown?{outcome:'selected',optionId:'yes'}:{outcome:'cancelled'});
-  assert.equal(called,shown?1:0);
+  assert.equal(reviews.length,shown?1:0);
+  if(shown){const [summary]=reviews;assert.ok(shown.every(s=>summary.includes(s)));assert.ok(!summary.includes('not-for-display'));
+    if(label==='implicit command cwd')assert.equal(JSON.parse(summary.split('Working directory (session default): ')[1]),process.cwd());
+  }
 });
 test('silent agent handshake expires without waiting on wall clock',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});

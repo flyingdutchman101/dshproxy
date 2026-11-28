@@ -72,7 +72,12 @@ async function discover({home,executable,expected,spawnImpl,signal}) {
     signal?.throwIfAborted();
     throw Object.assign(new Error('Could not connect to Antigravity CLI. Check agy acp --help, sign in with agy, and retry.'),{code:'DISCOVERY_FAILED'});
   }
-  finally { try { agent?.close(); } finally { fs.rmSync(cwd,{recursive:true,force:true}); } }
+  finally {
+    // Windows holds the working directory until ACP has finished shutting down.
+    try { await agent?.close(); } finally {
+      await fs.promises.rm(cwd,{recursive:true,force:true,maxRetries:3,retryDelay:50});
+    }
+  }
   await save(home,{enabled:true,executable,models},expected,signal);
   return status({home});
 }

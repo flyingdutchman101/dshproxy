@@ -88,8 +88,15 @@ function permissionDisplay(id, p, sessionCwd) {
 async function connect({ executable, cwd, signal, onPermission, onText, spawnImpl = spawn }) {
   signal?.throwIfAborted();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => ENV_KEYS.has(key.toLowerCase())));
+  // libuv restores missing LOGONSERVER and USERDOMAIN from the Windows parent.
+  // Supply empty values explicitly; neither domain identity is needed by ACP.
+  if (process.platform==='win32') Object.assign(env,{LOGONSERVER:'',USERDOMAIN:''});
+  // Node's spawn helper otherwise re-inherits this setting after our filter.
+  env.NODE_V8_COVERAGE=undefined;
   const child = spawnImpl(executable, ['acp','--sandbox'], { cwd, env, stdio:['pipe','pipe','ignore'], windowsHide:true, shell:false });
   let ended, exited = false, killTimer, sessionId, active, pending, seq = 0, budget = 0;
+  // Windows keeps the child's cwd locked until termination, even after stdin EOF.
+  const closed = new Promise(resolve=>child.once('close',resolve));
   function send(message) {
     const line = JSON.stringify({jsonrpc:'2.0', ...message}) + '\n';
     if (Buffer.byteLength(line) > FRAME || child.stdin.writableLength > FRAME) throw Error('ACP outbound limit exceeded');
@@ -103,7 +110,12 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
     if (!exited) {
       try { if (active && sessionId) send({method:'session/cancel',params:{sessionId}}); } catch { /* disconnected */ }
       child.stdin.end();
-      killTimer = setTimeout(() => child.kill('SIGKILL'), 200); killTimer.unref();
+      killTimer = setTimeout(() => {
+        child.kill('SIGKILL');
+        // A descendant could keep an inherited pipe open after the ACP child
+        // exits. Drop our pipe handles too, so ChildProcess 'close' can fire.
+        child.stdin.destroy(); child.stdout.destroy();
+      }, 200); killTimer.unref();
     }
   }
   const abort = () => close(Error('ACP connection aborted'));
@@ -215,8 +227,8 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
       } catch (e) { close(e); throw e; }
       finally { active = null; }
     }
-    return { models, prompt, close:()=>close() };
-  } catch (e) { close(e); throw e; }
+    return { models, prompt, close:()=>{close();return closed;} };
+  } catch (e) { close(e); await closed; throw e; }
 }
 
 module.exports = { connect };

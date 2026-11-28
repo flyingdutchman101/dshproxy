@@ -30,6 +30,17 @@ test('first use installs once, opens sign-in only when necessary, and enables ac
 test('unfinished Google sign-in times out without enabling or repeatedly opening terminals',async t=>{const f=fixture(t);f.place();f.signedOut();f.platformIO.signIn=async()=>f.calls.push('signIn');await assert.rejects(f.go({}, {retryMs:1000,signInTimeoutMs:60}),{code:'SETUP_TIMEOUT'});assert.equal(f.calls.filter(c=>c==='signIn').length,1);assert.equal(provider.status({home:f.home}).enabled,false);});
 test('cancelling while Windows retries a busy catalog destination cannot enable it',async t=>{const f=fixture(t);f.place();const c=new AbortController(),rename=fs.renameSync,dest=path.join(f.home,'antigravity-cli.json');let busy=false;t.mock.method(fs,'renameSync',(a,b)=>{if(b===dest&&!busy){busy=true;c.abort();throw Object.assign(Error('busy'),{code:'EBUSY'});}return rename(a,b);});await assert.rejects(f.go({signal:c.signal}));assert.ok(busy);assert.equal(provider.status({home:f.home}).enabled,false);assert.deepEqual(f.calls,['allowConnect','discover']);});
 test('a parallel setup does not present a second installation prompt',async t=>{const f=fixture(t),entered=Promise.withResolvers(),answer=Promise.withResolvers();const first=f.go({onInstall:()=>{entered.resolve();return answer.promise;}});await entered.promise;await assert.rejects(f.go(),{code:'SETUP_BUSY'});answer.resolve(false);await assert.rejects(first,{code:'SETUP_DECLINED'});assert.deepEqual(f.calls,[]);});
+test('setup releases the discovery child before removing its working directory',async t=>{
+  const f=fixture(t);f.place();let cwd,exitedWithCwd=false;
+  const spawnImpl=(_exe,_args,opts)=>{
+    cwd=opts.cwd;
+    const child=spawn(process.execPath,['-e',`require('node:readline').createInterface({input:process.stdin}).on('line',s=>{const q=JSON.parse(s);console.log(JSON.stringify({jsonrpc:'2.0',id:q.id,result:q.method==='initialize'?{protocolVersion:1}:{sessionId:'s',models:{availableModels:[{modelId:'x',name:'X'}]}}}));});setInterval(()=>{},10000);`],opts);
+    child.once('exit',()=>{exitedWithCwd=fs.existsSync(cwd);});return child;
+  };
+  assert.ok((await f.go({}, {spawnImpl})).enabled);
+  assert.equal(exitedWithCwd,true,'the child must exit before cleanup removes its cwd');
+  assert.equal(fs.existsSync(cwd),false);
+});
 test('already installed connects without installer or sign-in when signed in',async t=>{const f=fixture(t);f.place();assert.ok((await f.go()).enabled);assert.deepEqual(f.calls,['allowConnect','discover']);});
 test('turning off while installation consent is visible supersedes old answer',async t=>{const f=fixture(t);await assert.rejects(f.go({onInstall:async()=>{await provider.configure('off',{home:f.home});return true;}}),{code:'SETUP_CHANGED'});assert.deepEqual(f.calls,[]);});
 test('cancelling during sign-in cannot enable the models',async t=>{const f=fixture(t);f.place();f.signedOut();const c=new AbortController();f.platformIO.signIn=async()=>c.abort();await assert.rejects(f.go({signal:c.signal}));assert.equal(provider.status({home:f.home}).enabled,false);assert.deepEqual(f.calls,['allowConnect','discover','allowSignIn']);});
