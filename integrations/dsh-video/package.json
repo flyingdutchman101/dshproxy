@@ -2,7 +2,7 @@
   "name": "@local/dshproxy-video",
   "version": "0.1.0",
   "private": true,
-  "description": "Offers the video models enabled in DSHProxy to DeepSeek Harness as tools: list, quote, start one Krea job after the user approves it, and check a job.",
+  "description": "DSHProxy integration for DeepSeek Harness: video tools and the account-scoped Antigravity CLI chat model picker.",
   "type": "module",
   "exports": {
     ".": "./index.js",

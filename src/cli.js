@@ -44,6 +44,7 @@ Usage:
   dshproxy key remove <provider>       Remove a saved API key
   dshproxy key list                    List API-key providers and their regions
   dshproxy key custom add|list|remove   Add a custom OpenAI-compatible endpoint (LiteLLM, One API, ...)
+  dshproxy agy status|connect|off                 Check, discover or disable Google's local coding agent for Harness
   dshproxy provider-picker foreplay on|off|status  Configure the dedicated research entry; refresh with dshproxy dsh apply
   dshproxy provider-picker foreplay-tools on|off|status  Offer research in any chat; reload the installed plugin after enabling
   dshproxy provider-picker voice list               List supported speech model entry IDs and their switches
@@ -393,6 +394,10 @@ async function main(argv, out = console.log) {
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
+  }
+  if (argv[0] === 'agy') {
+    if (argv.length !== 2) throw new Error('Usage: dshproxy agy status|connect|off');
+    return out(JSON.stringify(await require('./antigravity-cli/provider').configure(argv[1])));
   }
   if (argv[0] === 'provider-picker') {
     if (argv[1] === 'voice') {

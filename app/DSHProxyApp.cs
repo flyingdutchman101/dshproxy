@@ -1318,9 +1318,11 @@ namespace DSHProxy
             refreshLimits.Click += (s, e) => LoadLimits(true);
             var authFolder = new PillButton { Text = "Open credentials folder", AutoSize = true };
             authFolder.Click += (s, e) => OpenFolder("auth");
+            var antigravityCli = new PillButton { Text = "Antigravity CLI...", AutoSize = true };
+            antigravityCli.Click += (s, e) => ShowAntigravityCli();
             tabs.TabPages.Add(Page("Accounts", accountsPanel,
                 Note("Subscription accounts and how much of each limit is left. Bars turn amber below 30% and red below 10%."),
-                Row(addAccount, refreshLimits, authFolder, limitsNote)));
+                Row(addAccount, refreshLimits, antigravityCli, authFolder, limitsNote)));
 
             // API keys
             keysList.View = View.Details;
@@ -2359,6 +2361,61 @@ namespace DSHProxy
         }
 
         // ---------- accounts and limits ----------
+
+        private static string AntigravityCliSummary(string output)
+        {
+            var root = Json.Obj(Json.Serializer.DeserializeObject(output));
+            var models = Json.Get(root, "models");
+            var executable = Json.Get(root, "executable");
+            if (!(Json.Get(root, "installed") is bool) || !(Json.Get(root, "enabled") is bool) ||
+                !root.ContainsKey("executable") || (executable != null && !(executable is string)) ||
+                (!(models is object[]) && !(models is ArrayList))) throw new FormatException();
+            var names = new List<string>();
+            foreach (var item in Json.Arr(models)) {
+                var model = Json.Obj(item);
+                if (!(Json.Get(model, "id") is string) || !(Json.Get(model, "name") is string)) throw new FormatException();
+                names.Add((string)model["name"]);
+            }
+            return (Json.Bool(root, "installed") ? "Installed" : "Not installed") + " · " + (Json.Bool(root, "enabled") ? "Enabled" : "Off")
+                + (executable == null ? "" : Environment.NewLine + executable)
+                + (names.Count == 0 ? "" : Environment.NewLine + string.Join(", ", names.ToArray()));
+        }
+
+        private void ShowAntigravityCli()
+        {
+            using (var dialog = new Form { Text = "Antigravity CLI", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(560, 290), Padding = new Padding(16), MinimizeBox = false, MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog }) {
+                var note = Note("For first-time setup, enter /antigravity-setup in Harness chat. It guides you through sign-in and asks before installing the official CLI if needed. You normally do not need a terminal. For manual setup, install the official CLI, sign in with agy, then choose Connect here. The command and models require the DSHProxy plugin (listed as the video plugin). Enable it on the DeepSeek Harness tab; if you install it there, restart Harness.");
+                var status = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Antigravity CLI status" };
+                var refresh = new PillButton { AutoSize = true, Text = "Check status" };
+                var connect = new PillButton { AutoSize = true, Text = "Connect" };
+                var off = new PillButton { AutoSize = true, Text = "Turn off" };
+                var buttons = Row(refresh, connect, off);
+                dialog.Controls.Add(status); dialog.Controls.Add(buttons); dialog.Controls.Add(note);
+                var busy = false;
+                Action<string> run = action => {
+                    if (VideoSynthetic) { status.Text = "Preview: no command executed."; buttons.Enabled = false; return; }
+                    if (busy) return;
+                    busy = true;
+                    buttons.Enabled = false;
+                    status.Text = action == "connect" ? "Discovering models..." : action == "off" ? "Turning off..." : "Checking local status...";
+                    ThreadPool.QueueUserWorkItem(_ => {
+                        string text;
+                        try {
+                            var result = cli.Run(new[] { "agy", action }, null, action == "connect" ? 120000 : 30000);
+                            if (result.Code != 0) throw new InvalidOperationException();
+                            text = AntigravityCliSummary(result.Out);
+                        } catch (Exception) {
+                            text = action == "connect" ? "Could not confirm a connection. Check your agy sign-in, then try Connect again." : "Could not confirm the CLI setting. Check status to retry.";
+                        }
+                        try { dialog.BeginInvoke(new Action(() => { busy = false; status.Text = text; buttons.Enabled = true; })); } catch (InvalidOperationException) { }
+                    });
+                };
+                refresh.Click += (s, e) => run("status"); connect.Click += (s, e) => run("connect"); off.Click += (s, e) => run("off");
+                dialog.Shown += (s, e) => run("status");
+                Skin.Apply(dialog);
+                dialog.ShowDialog(this);
+            }
+        }
 
         private void ShowAccountsMessage(string text, Color color)
         {

@@ -874,6 +874,17 @@ let sampleVideoSettings = """
 }
 """
 
+await check("Antigravity CLI: offline, connected, and malformed replies") {
+    func parse(_ json: String) -> AntigravityCLIStatus? {
+        try? JSONDecoder().decode(AntigravityCLIStatus.self, from: Data(json.utf8))
+    }
+    let off = parse(#"{"installed":false,"enabled":false,"models":[],"executable":null}"#)
+    try expect(off?.enabled == false && off?.installed == false && off?.models.isEmpty == true, "offline reply")
+    let connected = parse(#"{"installed":true,"enabled":true,"models":[{"id":"m1","name":"Model One"}],"executable":"/sample/agy"}"#)
+    try expect(connected?.models.first?.name == "Model One" && connected?.models.first?.id == "m1" && connected?.executable == "/sample/agy", "connected reply")
+    try expect(parse(#"{"installed":true,"enabled":true,"models":[]}"#) == nil, "Incomplete reply must not confirm a connection")
+}
+
 await check("Provider picker: strict independent boolean state and voice entry identity") {
     try expect(ProviderPickerState.decode("{\"enabled\":true}")?.enabled == true, "enabled state")
     try expect(ProviderPickerState.decode("{\"enabled\":false}")?.enabled == false, "disabled state")
