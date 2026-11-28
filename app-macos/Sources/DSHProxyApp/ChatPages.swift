@@ -36,6 +36,7 @@ struct AccountsPage: View {
                         .disabled(!store.isRunning || store.limitsState == .reading)
                     Button("Show credentials in Finder") { store.showInFinder(store.home?.appendingPathComponent("auth")) }
                 }
+                AntigravityCLIControls(store: store)
                 content
             }
             .padding(20)
