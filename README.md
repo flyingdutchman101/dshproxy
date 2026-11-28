@@ -94,6 +94,18 @@ node bin/dshproxy.js key custom remove litellm
 
 Restart the gateway and run `dsh apply` afterwards, then restart DeepSeek Harness. The endpoint authenticates with its **API key** (sent as `Authorization: Bearer …`); an account sign-in is not used, so nothing here depends on a provider's IDE entitlements. That is also why the Google Gemini API (an AI Studio key) is offered as a normal API-key provider: it is the sanctioned route to Gemini models.
 
+### Antigravity CLI in the Harness picker
+
+Use this when you want **Google's coding agent** to run a turn. The existing `login antigravity` route still serves ordinary model requests; enabling the CLI does not change that route or any lane.
+
+1. With DSHProxy’s Harness plugin enabled, type **`/antigravity-setup`** in a direct DSH session. Nothing installs on startup or when you browse the picker. If the command is missing, check the existing *video* bundle with `node bin/dshproxy.js dsh bundle status` and restart Harness if you just installed or updated the bundle.
+2. If the CLI is missing, review the macOS or Windows installation dialog. Cancel is the default. Only after you explicitly approve does DSHProxy download Google's pinned release, verify it, and place it in your user account. If the CLI is already installed, setup skips installation and offers to connect it. If account discovery needs sign-in, DSH offers to open Google's CLI; finish sign-in there. DSH does not read passwords or tokens.
+3. Setup discovers the account's models automatically without sending a chat prompt. Select one under **Antigravity CLI** to use it. Setup and agent turns require a direct session that already permits full filesystem access and interactive approvals. The integration does not relax either setting.
+
+**Manual alternative:** install the [official CLI](https://antigravity.google/docs/getting-started?tab=cli), run `agy` to sign in, and choose **Chat → Accounts → Antigravity CLI → Connect** in DSHProxy. Check status, refresh discovery, or switch the integration off with `node bin/dshproxy.js agy status|connect|off`. Turning it off does not uninstall the executable.
+
+Google's [ACP interface](https://antigravity.google/docs/ide/extensions/acp/) runs the agent with its own tools, settings and account quota. Each turn starts a fresh agent session, not a persistent Google conversation. Review the workspace and permission requests in Harness. Google's pre-existing allow/deny rules still apply: actions already allowed there may not prompt. Turn the integration off in Accounts to withdraw the models and stop active CLI turns; this does not sign you out of Google.
+
 ## Set up from the command line
 
 ```powershell

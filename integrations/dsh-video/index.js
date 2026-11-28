@@ -5,6 +5,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { registerAntigravity } from './lib/antigravity-picker.js'
+import { registerSetup } from './lib/antigravity-setup.js'
 import { createBridge } from './lib/bridge.js'
 import { resolveSettings } from './lib/config.js'
 import { createSubmitTools } from './lib/submit.js'
@@ -49,7 +51,17 @@ export function build(config, host = hostFacts(), deps = {}) {
 export function apply(ctx, config) {
   // Looked up when a job is requested, so the quote tools load in a deployment
   // that has no way to ask the user; video_submit then refuses.
-  const tools = build(config, hostFacts(), { questions: () => ctx.get('userQuestions') })
+  const facts = hostFacts()
+  const tools = build(config, facts, { questions: () => ctx.get('userQuestions') })
+  const settings = resolveSettings(config, facts)
+  // Cordis mounts/unmounts this part with the optional model registry. A tools-
+  // only host need not load an LLM service just to keep using its video tools.
+  ctx.inject?.(['commands'], scoped => {
+    scoped.effect(() => registerSetup(scoped, settings.root, foreplayHome(settings, facts)))
+  })
+  ctx.inject?.(['llm'], scoped => {
+    scoped.effect(() => registerAntigravity(scoped, settings.root, foreplayHome(settings, facts)))
+  })
   ctx.effect(() => {
     const registered = []
     const remove = () => { for (const dispose of registered.splice(0).reverse()) dispose() }

@@ -1,8 +1,22 @@
 # DSHProxy video for DeepSeek Harness
 
-A DeepSeek Harness bundle that offers the video models enabled in DSHProxy to the agent as tools. Video is an action here, not a chat model: nothing is added to the model picker or to the provider list.
+This bundle offers DSHProxy video models as tools, not chat models. Separately, the **Antigravity CLI (DSHProxy)** chat provider contributes enabled account models to the native DSH model picker.
 
-**Status: not installed and not verified inside a running Harness.** The tests in this folder exercise the tools, the child process and DSHProxy's own video command offline, with synthetic jobs only. No real job was ever submitted and no real sign-in was used. Installing the bundle into a profile, and checking how the approval question looks and behaves there, is a separate step that needs the user's approval.
+## Antigravity CLI chat models
+
+In the DSH chat composer, type **`/antigravity-setup`** (listed as **Set up Antigravity CLI**) and submit it with no arguments. It is a human command, not a chat model or an agent tool. Merely opening DSH, browsing commands, or listing models does not install anything or re-enable a disabled account.
+
+- If the CLI is missing, the command asks once to download Google's pinned CLI release, verify SHA-512, install the executable, then discover and enable your account models. If the CLI is already installed, it instead asks to connect or refresh it.
+- If sign-in is required, a **separate** question asks to open a visible terminal. Sign in there yourself; never paste credentials into DSH. Model discovery retries for a limited time. Declining stops the flow; cancelling a wait cannot undo an installation or close a terminal you already approved.
+- After setup succeeds, open the model picker and select **Antigravity CLI (DSHProxy)** and an account model. Setup does not send a chat turn or spend model quota. You can also connect first using DSHProxy directly.
+
+Setup decisions use a **local operating-system dialog** on supported macOS and Windows desktops, not an answer in DSH chat. The command refuses a known active DSH SDK server session before it opens a dialog, rechecks session policy after the answer, and has no headless approval fallback. There is no browser-only attestation for command invocations: a command record by itself is not proof a person clicked it. The local dialog supplies the independent confirmation. Both setup and model turns require an existing full-access root session with interactive approvals enabled. Listing reads local connection state, not credentials, and does not contact Google. If disabled or not installed, the provider advertises no models. Catalog changes notify the host via `llm/models-updated`; an already selected but disabled model cannot run.
+
+Chat turns require a fresh user prompt with a DSH request ID in a live root session. Unlike setup, their turn and action confirmations use the host’s `userQuestions` service. This checks the root and prompt provenance but does not independently attest a physical person; an SDK that owns a root and supplies answers is not equivalent to the local desktop confirmation for setup. Before launch, a blocking question shows the selected model, DSH's current working directory, and exact human text to send. The CLI runs as an external coding agent using the user's Google account and quota. **Permissions pre-approved in Google's CLI may execute without another question.** For permission requests the CLI does send, the plugin presents the full action details and returns only an explicit one-time choice. Always-allow, no answer, unsupported options, or incomplete/oversized details never grant access. This does not change Google or DSH permissions.
+
+The route requires an existing `danger-full-access` session with interactive `ask` approvals and no active/requested plan mode. It cannot escalate a restricted session; auxiliary tasks, scheduled prompts, children and resumed child sessions cannot use it. DSH cancellation, policy-change events, and bundle unload cancel pending work; cancellation cannot undo an action already performed. The transmitted prompt is text-only and scoped to the current human step, not the full DSH conversation, system prompt, attachments, or DSH tools. Steering starts a fresh CLI turn; prior messages are not replayed.
+
+**Verification:** picker and tool tests run offline with synthetic state and CLI responses. This source change does not install a profile update, change credentials, start a real Google session, or verify a live desktop turn. Older installed copies need to receive the updated bundle before these entries will appear.
 
 ## What the tools do
 
@@ -84,7 +98,7 @@ For each request, `lib/bridge.js` starts `runner.cjs` under Node with the DSHPro
 ## Tests
 
 ```sh
-node --test integrations/dsh-video/test/dsh-video.test.mjs integrations/dsh-video/test/submit.test.mjs
+node --test integrations/dsh-video/test/*.test.*
 ```
 
 Shared test helpers are in `testing/support.mjs`. The tests use temporary folders for settings and for the Windows profile, a stub DSHProxy folder where a provider answer is needed, a stand-in for the user's answer, and no network, account or real profile. Tests that run DSHProxy's real code use an empty temporary profile and no provider key, where it stops at "not signed in" before any request.
