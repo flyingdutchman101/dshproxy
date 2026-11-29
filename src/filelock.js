@@ -2,7 +2,7 @@
 // Several DSHProxy commands can run at the same moment. A command that reads
 // a file, changes what it read and writes it back must not do so while
 // another does the same, or one of the two changes is lost. This module has
-// the three pieces for that:
+// the pieces for that:
 //
 //   withLock(target, work)        runs `work` while no other command holds the
 //                                 lock of `target`
@@ -12,6 +12,43 @@
 // The lock is a file beside the target, `<target>.lock`, holding who took it
 // and when. Readers of the target take no lock: replaceFile never shows them
 // a half-written file.
+//
+// Replacing a file as a whole is done here and nowhere else, also for the
+// files that have no lock. It comes in three forms, which differ only in how
+// they wait:
+//
+//   replaceFileSync(target, text, options)   returns when the file is in
+//                                            place, and throws
+//   replaceFile(target, text, options)       returns a promise. Its file calls
+//                                            block, each for a moment; only
+//                                            the pauses between attempts do not
+//   replaceFileAsync(target, text, options)  returns a promise and makes no
+//                                            call that blocks
+//
+// The options, the same for all three:
+//
+//   mode          the permission bits of the new file, set when the temporary
+//                 file is created. Without it the file is as this process
+//                 makes any file.
+//   flush         true: the content is flushed to the disk before the rename.
+//   temporary     the path of the temporary file, which has to be in the
+//                 target's folder. A file left under that name by a write
+//                 that was interrupted is removed first. Without it the name
+//                 is `<target>.<process ID>.<12 random hex digits>.tmp`.
+//   beforeRename  a function run just before each attempt to rename. When it
+//                 throws, nothing is replaced and its error is passed on. The
+//                 two forms that return a promise wait for one it returns.
+//   retry         what to do when the rename is refused with EPERM, EBUSY or
+//                 EACCES, which is what Windows answers while another program
+//                 has the old file open. true: try again, seven attempts
+//                 within two thirds of a second, and then fail with one
+//                 sentence that names the file. false: pass the system's
+//                 error on at once. replaceFile tries again unless told not
+//                 to, as it always has; the other two only when asked.
+//   rename, sleep the rename itself and the pause between attempts, for tests.
+//
+// Whatever happens, the temporary file is gone afterwards. Any failure other
+// than a rename refused as above is the system's own error, unchanged.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,6 +67,11 @@ const REPLACE_PAUSES_MS = [10, 20, 40, 80, 160, 320];
 const IN_USE = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 const realSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The same pause for code that cannot return in between: nothing else in this
+// process runs meanwhile.
+function blockFor(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 function temporaryName(target) {
   return `${target}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -44,7 +86,7 @@ function discard(file) {
       return;
     } catch (error) {
       if (!IN_USE.has(error.code)) return;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * (attempt + 1));
+      blockFor(5 * (attempt + 1));
     }
   }
 }
@@ -93,27 +135,131 @@ function createIfAbsent(target, text, { link = fs.linkSync } = {}) {
   }
 }
 
+// ------------------------------- replacing a file -------------------------------
+
+// The file calls of a replacement, once with calls that block and once with
+// calls that do not. Each is looked up when it is used, not when this module
+// loads. `create` makes a new file and fails with EEXIST where there is one,
+// so it never writes into a file or through a link that someone else put
+// there, and the mode is the file's from its first moment.
+const BLOCKING = {
+  create(file, text, mode, flush) {
+    if (!flush) {
+      fs.writeFileSync(file, text, { flag: 'wx', mode });
+      return;
+    }
+    const handle = fs.openSync(file, 'wx', mode);
+    try {
+      fs.writeFileSync(handle, text);
+      fs.fsyncSync(handle);
+    } finally {
+      fs.closeSync(handle);
+    }
+  },
+  rename: (from, to) => fs.renameSync(from, to),
+  discard
+};
+const NON_BLOCKING = {
+  // Without a flush this is one call, and so is every other step: the next
+  // step starts in the turn in which the one before ends. A caller that does
+  // not wait for the replacement, like the gateway with its failure dump,
+  // can be watched by its file calls alone.
+  async create(file, text, mode, flush) {
+    if (!flush) {
+      await fs.promises.writeFile(file, text, { flag: 'wx', mode });
+      return;
+    }
+    const handle = await fs.promises.open(file, 'wx', mode);
+    try {
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  },
+  rename: (from, to) => fs.promises.rename(from, to),
+  discard: (file) => fs.promises.rm(file, { force: true }).catch(() => {})
+};
+
+// The steps of a replacement, written once for all three forms so that they
+// cannot drift apart. Each `yield` hands over a step's result: the form that
+// blocks goes straight on, the others wait there when the result is a promise.
+function* replacement(target, text, io, { mode, flush = false, temporary, beforeRename, retry, rename = io.rename, sleep }) {
+  const file = temporary === undefined ? temporaryName(target) : temporary;
+  // Only a file made here is removed here.
+  let ours = true;
+  try {
+    try {
+      yield io.create(file, text, mode, flush);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      ours = false;
+      // A name of our own making is random: nothing of ours has it.
+      if (temporary === undefined) throw error;
+      // A name the caller chose is used again and again, so what lies there
+      // is what a write that was interrupted left. It goes; if it cannot,
+      // the second attempt says so and it is left alone.
+      yield io.discard(file);
+      yield io.create(file, text, mode, flush);
+      ours = true;
+    }
+    for (let attempt = 0; ; attempt += 1) {
+      if (beforeRename) yield beforeRename();
+      try {
+        yield rename(file, target);
+        return;
+      } catch (error) {
+        if (!retry || !IN_USE.has(error.code)) throw error;
+        if (attempt === REPLACE_PAUSES_MS.length) throw new Error(`${target} could not be replaced (${error.code}): another program may have it open. Nothing was saved.`);
+        yield sleep(REPLACE_PAUSES_MS[attempt]);
+      }
+    }
+  } finally {
+    if (ours) yield io.discard(file);
+  }
+}
+
+function runBlocking(steps) {
+  let step = steps.next();
+  while (!step.done) step = steps.next(step.value);
+}
+
+// Waits only where a step gave a promise. replaceFile's own steps give none
+// except the pause, so it writes and renames in one go as it always has.
+async function runWaiting(steps) {
+  let step = steps.next();
+  while (!step.done) {
+    let value = step.value;
+    if (value && typeof value.then === 'function') {
+      try {
+        value = await value;
+      } catch (error) {
+        step = steps.throw(error);
+        continue;
+      }
+    }
+    step = steps.next(value);
+  }
+}
+
 // Replaces `target` with `text`: written beside it first and then renamed
 // over it, so a reader sees the old content or the new and never a part.
 // Windows refuses the rename while another program has the old file open;
 // that is tried again for a moment before giving up.
-async function replaceFile(target, text, { rename = fs.renameSync, sleep = realSleep } = {}) {
-  const temporary = temporaryName(target);
-  try {
-    fs.writeFileSync(temporary, text, { flag: 'wx' });
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        rename(temporary, target);
-        return;
-      } catch (error) {
-        if (!IN_USE.has(error.code)) throw error;
-        if (attempt === REPLACE_PAUSES_MS.length) throw new Error(`${target} could not be replaced (${error.code}): another program may have it open. Nothing was saved.`);
-        await sleep(REPLACE_PAUSES_MS[attempt]);
-      }
-    }
-  } finally {
-    discard(temporary);
-  }
+async function replaceFile(target, text, { retry = true, sleep = realSleep, ...options } = {}) {
+  await runWaiting(replacement(target, text, BLOCKING, { ...options, retry, sleep }));
+}
+
+// The same for a caller that cannot wait for a promise. It throws the
+// system's own error there and then; with `retry` it blocks while it waits.
+function replaceFileSync(target, text, { retry = false, sleep = blockFor, ...options } = {}) {
+  runBlocking(replacement(target, text, BLOCKING, { ...options, retry, sleep }));
+}
+
+// The same without a single call that blocks, for a caller that serves
+// others meanwhile.
+async function replaceFileAsync(target, text, { retry = false, sleep = realSleep, ...options } = {}) {
+  await runWaiting(replacement(target, text, NON_BLOCKING, { ...options, retry, sleep }));
 }
 
 // ------------------------------- the lock -------------------------------
@@ -308,4 +454,4 @@ async function withLock(target, work, { waitMs = WAIT_MS, staleMs = STALE_MS, no
   return result;
 }
 
-module.exports = { withLock, replaceFile, createIfAbsent };
+module.exports = { withLock, replaceFile, replaceFileSync, replaceFileAsync, createIfAbsent };
