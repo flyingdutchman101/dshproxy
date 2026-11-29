@@ -22,7 +22,7 @@ if(Test-Path 'DSHProxy.exe'){[void][Reflection.Assembly]::LoadFrom((Resolve-Path
 $lanes=[Collections.Generic.Dictionary[string,string[]]]::new()
 $lanes.Add('main',[string[]]@('a','b')); $lanes.Add('other',[string[]]@('b'))
 $script:calls=0
-$save=[System.Func[string,string,string[],System.Threading.Tasks.Task]]{param($prior,$name,$models) $script:calls++; if($prior -cne 'main' -or $name -cne 'new-main' -or ($models -join ',') -cne 'b,c'){throw 'bad payload'}; return [Threading.Tasks.Task]::CompletedTask}
+$save={param($prior,$name,$models) $script:calls++; if($prior -cne 'main' -or $name -cne 'new-main' -or ($models -join ',') -cne 'b,c'){throw 'bad payload'}; return [Threading.Tasks.Task]::CompletedTask}
 $f=[DSHProxy.WindowsLaneEditor]::new($lanes,[string[]]@('a','b','c','lane-other','c'),'main',$save)
 function ctl($id){return $f.Controls.Find($id,$true)[0]}
 try {
@@ -37,7 +37,7 @@ try {
  if($script:calls -ne 1 -or $f.DialogResult -ne 'OK'){throw 'save did not commit exactly once'}
 } finally {$f.Dispose()}
 $script:attempts=0
-$reject=[System.Func[string,string,string[],System.Threading.Tasks.Task]]{param($p,$n,$m) $script:attempts++; throw 'Not offered right now: c.'}
+$reject={param($p,$n,$m) $script:attempts++; throw 'Not offered right now: c.'}
 $f=[DSHProxy.WindowsLaneEditor]::new($lanes,[string[]]@('a','b','c'),'other',$reject)
 try {
  $f.Show(); [Windows.Forms.Application]::DoEvents()
