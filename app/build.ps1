@@ -34,6 +34,10 @@ namespace DSHProxy
 }
 "@
 
+$guardian = Join-Path $root 'DSHProxyAcpGuardian.exe'
+& $csc /nologo /target:exe /optimize+ /platform:anycpu "/out:$guardian" (Join-Path $app 'AcpGuardian.cs')
+if ($LASTEXITCODE -ne 0) { throw 'ACP guardian build failed.' }
+
 $out = Join-Path $root 'DSHProxy.exe'
 & $csc /nologo /target:winexe /optimize+ /platform:anycpu `
     "/out:$out" "/win32icon:$icon" `

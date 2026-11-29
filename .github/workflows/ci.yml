@@ -103,7 +103,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python scripts/package-windows.py --ci-exe DSHProxy.exe
+          python scripts/package-windows.py --ci-exe DSHProxy.exe --ci-guardian DSHProxyAcpGuardian.exe
           if ($LASTEXITCODE) { throw 'Windows packaging failed' }
           $zip = (Resolve-Path dist/DSHProxy-Windows.zip).Path
           $smoke = Join-Path $env:RUNNER_TEMP 'DSHProxy Windows smoke'
@@ -111,6 +111,8 @@ jobs:
           Push-Location (Join-Path $smoke 'DSHProxy')
           try {
             if (-not (Test-Path ./DSHProxy.exe -PathType Leaf)) { throw 'Missing compiled desktop app' }
+            node -e "const {spawnOwned}=require('./src/antigravity-cli/process-tree'); const p=spawnOwned(process.execPath,['-e','process.stdin.pipe(process.stdout)'],{cwd:process.cwd()}); let out=''; p.stdout.on('data',b=>out+=b);const timer=setTimeout(()=>p.kill(),5000);p.on('close',()=>{clearTimeout(timer);if(out!=='probe')process.exitCode=1});p.stdin.end('probe')"
+            if ($LASTEXITCODE) { throw 'Packaged ACP guardian echo failed' }
             npm ci --ignore-scripts --offline --no-audit --no-fund
             if ($LASTEXITCODE) { throw 'Packaged dependencies failed' }
             node bin/dshproxy.js --help

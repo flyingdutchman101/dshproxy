@@ -18,7 +18,7 @@ PLUGIN = 'integrations/dsh-video/'
 PUBLIC_ICON = '8edf565731e7fe24d8d489807c8f4df9f115713fe46d2fe0d7beb259b6ebedff'
 # Exact paths only: a new tracked fixture, secret, evidence file or script cannot
 # enter the kit merely because it lives in a runtime directory.
-TRACKED = set('LICENSE package.json package-lock.json backend.lock.json bin/dshproxy.js bin/dshproxy-krea.js app/DSHProxyApp.cs app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/Skin.cs app/build.ps1 app/icon/DSHProxy.ico app/icon/NOTICE.md app/logos/SOURCE.md src/voice/README.md'.split())
+TRACKED = set('LICENSE package.json package-lock.json backend.lock.json bin/dshproxy.js bin/dshproxy-krea.js app/DSHProxyApp.cs app/AcpGuardian.cs app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/Skin.cs app/build.ps1 app/icon/DSHProxy.ico app/icon/NOTICE.md app/logos/SOURCE.md src/voice/README.md'.split())
 TRACKED.update('app/logos/'+name+'.png' for name in 'alibaba antigravity bytedance claude codex deepseek kimi krea minimax mistral moonshot openrouter qwen zai'.split())
 TRACKED.update(PLUGIN+name for name in '''FOREPLAY.md README.md cordis.patch.yml icon.svg index.js locale/en.json package.json runner.cjs lib/antigravity-picker.js lib/antigravity-setup.js lib/bridge.js lib/config.js lib/foreplay-policy.js lib/foreplay.js lib/submit.js lib/tools.js'''.split())
 for subdir, names in {
@@ -42,7 +42,9 @@ def regular(path):
     return path.read_bytes()
 
 
-def build(ci_exe=None):
+def build(ci_exe=None, ci_guardian=None):
+    if bool(ci_exe) != bool(ci_guardian):
+        raise ValueError('Supply both CI executables or neither')
     index = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--stage', '-z']).decode().split('\0')
     regular_index = set()
     for row in filter(None, index):
@@ -70,6 +72,15 @@ def build(ci_exe=None):
         if pe[:2] != b'MZ' or off < 64 or pe[off:off+4] != b'PE\0\0' or icon not in pe:
             raise ValueError('Expected CI-built Windows PE with the public app.ico resource')
         files['DSHProxy.exe'] = pe
+        path = Path(ci_guardian).absolute()
+        if path.name != 'DSHProxyAcpGuardian.exe':
+            raise ValueError('Expected explicit CI-built DSHProxyAcpGuardian.exe')
+        helper = regular(path)
+        off = int.from_bytes(helper[60:64], 'little')
+        if (helper[:2] != b'MZ' or off < 64 or helper[off:off+4] != b'PE\0\0' or
+                helper[off+92:off+94] != b'\x03\0' or b'AcpGuardian\0' not in helper):
+            raise ValueError('Expected CI-built Windows console ACP guardian')
+        files[path.name] = helper
     out = ROOT/'dist'
     if out.resolve() != out:
         raise ValueError('Unsafe dist directory')
@@ -101,4 +112,6 @@ def build(ci_exe=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ci-exe', help='Explicit trusted public CI build; never taken from PATH or discovered in the checkout')
-    build(parser.parse_args().ci_exe)
+    parser.add_argument('--ci-guardian', help='Explicit CI-built companion console executable')
+    args = parser.parse_args()
+    build(args.ci_exe, args.ci_guardian)

@@ -4,6 +4,15 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { connect } = require('../src/antigravity-cli/client');
 
+test('standalone Windows runtime without its guardian refuses before peer launch',{skip:process.platform!=='win32'},t=>{
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsh-no-guardian-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const source=require.resolve('../src/antigravity-cli/process-tree'),copy=path.join(root,'src','antigravity-cli','process-tree.js');
+  fs.mkdirSync(path.dirname(copy),{recursive:true});fs.copyFileSync(source,copy);
+  assert.throws(()=>require(copy).spawnOwned(process.execPath,['-v'],{cwd:root}),{code:'ACP_TREE_UNAVAILABLE'});
+});
+
 // Run an actual local child with an ACP peer on its pipes; never launch agy.
 function fakeAgent(t, behavior = '', callbacks = {}, observeChild = () => {}, owned = false) {
   const script = `
@@ -173,7 +182,7 @@ for (const action of ['stop','abort','unresponsive stop']) test(`${action} close
   const sockets=new Set(); server.on('connection',s=>{sockets.add(s); s.once('data',()=>connected.resolve(s));});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>{for(const s of sockets)s.destroy();server.close();});
-  const leaf=`const s=require('node:net').connect(${server.address().port},'127.0.0.1',()=>s.write('ready')); s.on('close',()=>process.exit());setTimeout(()=>process.exit(),15000).unref();`;
+  const leaf=`const s=require('node:net').connect(${server.address().port},'127.0.0.1',()=>s.write('ready')); s.on('close',()=>process.exit());setTimeout(()=>process.exit(),60000).unref();`; // failsafe outside every test deadline; it cannot satisfy the death assertion
   const controller=new AbortController();
   const stages=[]; const note=x=>{if(stages.length<16)stages.push(x);};
   let phase='ACP handshake';

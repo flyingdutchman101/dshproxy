@@ -6,7 +6,10 @@ DSHProxy for Windows — release candidate
    lockfile dependencies without package scripts. The first install needs
    network access unless npm already has the dependencies cached.
 3. In a source kit the launcher builds the desktop app with the Windows .NET
-   Framework compiler. In a compiled CI kit it keeps the supplied executable.
+   Framework compiler, including DSHProxyAcpGuardian.exe. In a compiled CI
+   kit it keeps both supplied executables. Windows CLI-only ACP also needs
+   the guardian in the runtime root; there is no script, PATH, or uncontained
+   fallback. Other command-line functions do not require this helper.
    No administrator rights or app startup are required for the build itself.
 4. Once the launcher reports Ready, open DSHProxy.exe in the same folder.
    Keep bin, src, integrations and the other files alongside the executable.

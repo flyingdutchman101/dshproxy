@@ -4,6 +4,7 @@ node_modules/
 *.bak
 .tmp/
 DSHProxy.exe
+/DSHProxyAcpGuardian.exe
 app/BuildInfo.cs
 # The personal icon and its notice stay on this machine only.
 app/icon/DSHProxy-personal.ico
