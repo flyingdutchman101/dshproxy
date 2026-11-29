@@ -370,3 +370,14 @@ test('agent disconnect rejects an unfinished turn',async t=>{
   const c=await fakeAgent(t,`if(m.method==='session/prompt')process.exit(0);`+configTurn);
   await assert.rejects(c.prompt('b','hello'),/disconnected/);
 });
+// Behind its guardian, as in production. The client reads 'close', never the exit
+// code, so a guardian that reports its child's failure code changes nothing here.
+// Only the Windows guardian reports that code; the other one ends with its group.
+test('a peer that fails behind its guardian still ends the turn as a disconnect',async t=>{
+  let exit;
+  const c=await fakeAgent(t,`if(m.method==='session/prompt')process.exit(7);`+configTurn,{},
+    child=>{exit=new Promise(resolve=>child.once('exit',resolve));},{});
+  await assert.rejects(c.prompt('b','hello'),/disconnected/);
+  await c.close();
+  if(process.platform==='win32')assert.equal(await exit,7);
+});

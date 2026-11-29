@@ -12,18 +12,22 @@ internal static class AcpGuardian {
  [DllImport("kernel32",SetLastError=true)] static extern bool SetHandleInformation(IntPtr h,int mask,int flags);
  [DllImport("kernel32",SetLastError=true)] static extern bool CloseHandle(IntPtr h);
  [DllImport("kernel32",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr h,uint ms);
+ [DllImport("kernel32",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr h,out uint code);
  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct Startup {
   public int cb;public IntPtr reserved,desktop,title;public int x,y,cx,cy,cols,rows,attr,flags;public short show,reserved2;public IntPtr reservedPtr,stdin,stdout,stderr;
  }
  [StructLayout(LayoutKind.Sequential)] struct Info {public IntPtr process,thread;public int pid,tid;}
  [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateProcess(string file,System.Text.StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string cwd,ref Startup startup,out Info info);
- public static void Run(string file,string args,string cwd) {
+ // Returns the child's exit code, so whoever started the guardian sees the child's failure.
+ public static int Run(string file,string args,string cwd) {
   var s=new Startup();s.cb=Marshal.SizeOf(s);s.flags=0x100;s.stdin=GetStdHandle(-10);s.stdout=GetStdHandle(-11);s.stderr=GetStdHandle(-12);
   if(GetFileType(s.stdin)!=3 || GetFileType(s.stdout)!=3)throw new InvalidOperationException();
    foreach(var h in new IntPtr[]{s.stdin,s.stdout,s.stderr}) if(h==IntPtr.Zero||h==new IntPtr(-1)||!SetHandleInformation(h,1,1))throw new Win32Exception();
   Info info;var command=new System.Text.StringBuilder("\""+file+"\" "+args);
   if(!CreateProcess(file,command,IntPtr.Zero,IntPtr.Zero,true,0x08000000,IntPtr.Zero,cwd,ref s,out info))throw new Win32Exception();
-  CloseHandle(info.thread); try {if(WaitForSingleObject(info.process,0xffffffff)!=0)throw new Win32Exception();} finally {CloseHandle(info.process);}
+  CloseHandle(info.thread); uint code;
+  try {if(WaitForSingleObject(info.process,0xffffffff)!=0)throw new Win32Exception();if(!GetExitCodeProcess(info.process,out code))throw new Win32Exception();} finally {CloseHandle(info.process);}
+  return unchecked((int)code);
  }
  public static void Own() {
   var h=CreateJobObject(IntPtr.Zero,null); if(h==IntPtr.Zero)throw new Win32Exception();
@@ -38,7 +42,7 @@ internal static class AcpGuardian {
  static int Main(string[] args) {
    try {
      if(args.Length!=3 || !System.IO.Path.IsPathRooted(args[0]) || !System.IO.Path.IsPathRooted(args[1])) return 2;
-     Own(); Run(args[0],args[2],args[1]); return 0;
+     Own(); return Run(args[0],args[2],args[1]);
    } catch (Win32Exception e) {return e.NativeErrorCode==0?1:e.NativeErrorCode;} catch {return 1;}
  }
 }
