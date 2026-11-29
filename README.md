@@ -170,8 +170,15 @@ The default ladders follow the model ladder in the DeepSeek Harness working defa
 | `lane-architect` | `claude-fable-5-2`, `gpt-6.1-terra`, `claude-opus-5-5`, `deepseek/deepseek-v4-pro`, `gemini-4-argon-high` |
 | `lane-reviewer` | `gemini-4-carbon-high`, `deepseek/deepseek-v4-pro`, `claude-opus-5-5` |
 | `lane-google` | `gemini-3.8-flash-high`, `gemini-4-carbon-high`, `gemini-4-hydrogen-xhigh`, `gemini-3.8-flash-tiered` |
+| `lane-auto` | `claude-sonnet-5-5`, `gpt-6-luna`, `gemini-4-argon-high`, `gemini-3.8-flash-high`, `claude-haiku-5-5`, `kimi-k3`, `deepseek/deepseek-v4-pro`, `deepseek/deepseek-flash` |
 
 The reviewer ladder has no GPT model. The main and builder lanes start on GPT, and the gateway cannot check which model wrote the code under review.
+
+### `lane-auto` for swarms
+
+Use `lane-auto` as the model for parallel workers such as subagents, teammates or workflow fan-out. Every other lane starts each conversation on its first rung, so ten parallel workers all wait on one model until it answers 429. `lane-auto` starts each **new** conversation on the least busy of its subscription rungs: Claude, ChatGPT, Gemini and Kimi models with no per-request bill. Parallel workers therefore spread across your accounts from the start. A conversation then stays on the model that answered it, which keeps the prompt cache warm. When a model hits its limit, the conversation fails over as usual. The paid API rungs, `deepseek/…`, are only used after every subscription rung is cooling or unavailable.
+
+Each preset has its own `auto` ladder. The cheap preset uses only Haiku, Flash and Kimi models before its paid backups. Existing installations get the lane with `dshproxy preset use <performance|balanced|cheap>` followed by `dsh apply`, or by adding a lane named `auto` in the lane editor. `lane-auto` is a gateway lane. It is not the opt-in `dshproxy-auto` picker, which stays default-off.
 
 ### Forced models are strict
 

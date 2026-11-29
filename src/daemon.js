@@ -17,6 +17,7 @@ const { createLimits } = require("./limits");
 const { createAccountOrder } = require("./primary");
 const { createLogins } = require("./login");
 const catalog = require("./catalog");
+const SUBSCRIPTION_IDS = new Set(catalog.SUBSCRIPTION_MODELS.map((model) => model.id));
 const profile = require("./dsh/profile");
 const videoPicker = require("./video/picker");
 const { fetchCatalog } = require("./models");
@@ -521,6 +522,9 @@ async function start({ home, print = console.log, restart = null, exit = null, b
       return reset;
     },
     sessions: createSessions(),
+    // The auto lane shares new conversations across its subscription rungs
+    // (see DEFAULT_LANES.auto); billed API rungs are only ever backups.
+    spreads: (lane, model) => lane === "auto" && SUBSCRIPTION_IDS.has(model),
     log,
     status,
     control

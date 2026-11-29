@@ -23,7 +23,11 @@ const DEFAULT_LANES = {
   reviewer: ["gemini-4-carbon-high", "deepseek/deepseek-v4-pro", "claude-opus-5-5"],
   // A Google-only ladder: one Gemini model being throttled no longer fails the
   // turn, the gateway cools it and answers from the next one.
-  google: ["gemini-3.8-flash-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.8-flash-tiered"]
+  google: ["gemini-3.8-flash-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.8-flash-tiered"],
+  // For swarms: the gateway starts each new conversation on the least busy of
+  // the subscription rungs (no per-request bill), so parallel workers share
+  // three accounts instead of queueing on one model. The API rungs stay last.
+  auto: ["claude-sonnet-5-5", "gpt-6-luna", "gemini-4-argon-high", "gemini-3.8-flash-high", "claude-haiku-5-5", "kimi-k3", "deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"]
 };
 
 const DEFAULTS = {

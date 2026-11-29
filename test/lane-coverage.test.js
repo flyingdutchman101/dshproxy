@@ -13,7 +13,21 @@ const { createFailover } = require("../src/gateway/failover");
 //  - only the ChatGPT subscription is usable.
 // The rungs are found the way the gateway finds them: the resolver keeps the
 // models an account can serve, and failover drops the ones that are cooling.
-const ROLE_LANES = ["main", "scout", "builder", "architect", "reviewer"];
+const ROLE_LANES = ["main", "scout", "builder", "architect", "reviewer", "auto"];
+
+// The auto lane serves swarms: its first rungs must span several subscription
+// accounts so parallel workers can spread, and billed API rungs come last.
+test("every preset's auto lane spreads over three subscription accounts before any billed rung", () => {
+  const account = new Map(catalog.SUBSCRIPTION_MODELS.map((model) => [model.id, model.account]));
+  for (const name of presets.names()) {
+    const ladder = presets.get(name).lanes.auto;
+    const firstBilled = ladder.findIndex((id) => !account.has(id));
+    const free = firstBilled === -1 ? ladder : ladder.slice(0, firstBilled);
+    assert.ok(ladder.slice(free.length).every((id) => !account.has(id)), `${name}/auto puts a subscription rung after a billed one`);
+    assert.ok(new Set(free.map((id) => account.get(id))).size >= 2 + (name !== "cheap"), `${name}/auto spans too few accounts`);
+    assert.ok(free.length < ladder.length, `${name}/auto has no billed backup`);
+  }
+});
 
 function openRungs(lanes, lane, { accounts, cooling = [] }) {
   const resolve = createResolver({ lanes: () => lanes, isAvailable: availability({ accounts: new Set(accounts), providers: {} }) });

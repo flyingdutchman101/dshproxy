@@ -14,7 +14,8 @@ const PERFORMANCE = {
   // No GPT here: main and builder start on GPT, and a review has to come from
   // another model family.
   reviewer: ["gemini-4-carbon-high", "claude-opus-5-5", "deepseek/deepseek-v4-pro"],
-  google: ["gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered"]
+  google: ["gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered"],
+  auto: ["claude-sonnet-5-5", "gpt-6-astra", "gemini-4-carbon-high", "gemini-4-argon-high", "claude-opus-5-5", "gpt-6.1-sol", "deepseek/deepseek-v4-pro"]
 };
 
 // Cheap production: subscription quota first (no per-request bill), then the
@@ -25,7 +26,8 @@ const CHEAP = {
   builder: ["claude-haiku-5-5", "gemini-4-argon-high", "deepseek/deepseek-v4-pro", "qwen/qwen3.8-flash"],
   architect: ["claude-sonnet-5-5", "gemini-4-carbon-high", "deepseek/deepseek-v4-pro", "gemini-4-argon-high"],
   reviewer: ["gemini-3.8-flash-high", "deepseek/deepseek-flash", "claude-haiku-5-5"],
-  google: ["gemini-3.8-flash-high", "gemini-3.1-flash-lite", "gemini-3-flash", "gemini-4-hydrogen-xhigh"]
+  google: ["gemini-3.8-flash-high", "gemini-3.1-flash-lite", "gemini-3-flash", "gemini-4-hydrogen-xhigh"],
+  auto: ["claude-haiku-5-5", "gemini-3.8-flash-high", "gemini-3.5-flash-lite", "kimi-k2.6", "deepseek/deepseek-flash", "qwen/qwen3.8-flash"]
 };
 
 const PRESETS = {

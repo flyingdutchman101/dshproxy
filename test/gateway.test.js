@@ -63,7 +63,7 @@ async function startBackend(t, answer) {
 const LANES = { main: ["gpt-6-astra", "claude-fable-5-2", "gemini-4-carbon-high"], empty: [] };
 const EFFORTS = { "gemini-4-carbon-high": ["high"] };
 
-async function startGateway(t, backendPort, { lanes = LANES, now, supportsImages = null, resolve = null, accountOf = null, retryDelays = [], quotaReset = null, quotaLookupMs = undefined } = {}) {
+async function startGateway(t, backendPort, { lanes = LANES, now, supportsImages = null, resolve = null, accountOf = null, retryDelays = [], quotaReset = null, quotaLookupMs = undefined, spreads = undefined } = {}) {
   const logs = [];
   const failover = createFailover(now ? { now } : {});
   const gateway = createGateway({
@@ -78,7 +78,8 @@ async function startGateway(t, backendPort, { lanes = LANES, now, supportsImages
     status: () => ({ ok: true }),
     supportsImages: supportsImages || undefined,
     accountOf: accountOf || (() => null),
-    retryDelays
+    retryDelays,
+    spreads
   });
   const port = await listen(gateway);
   t.after(() => {
@@ -120,6 +121,27 @@ test("the next request goes straight to the rung that is still serving", async (
   const response = await post(url, { model: "lane-main" });
   assert.deepEqual(await response.json(), { served: "claude-fable-5-2" });
   assert.deepEqual(backend.seen.map((request) => request.model), ["claude-fable-5-2"]);
+});
+
+// A swarm sends many new sessions at once. On a spreading lane each one starts
+// on the least busy rung that has no per-request bill; billed rungs stay last.
+test("a spreading lane gives concurrent new sessions the least busy free rung and keeps billed rungs last", async (t) => {
+  const backend = await startBackend(t, (model, request) => (JSON.parse(request.raw).messages[0].content === "slow" ? { hang: true } : { status: 200, body: { served: model } }));
+  const lanes = { auto: ["sub-a", "sub-b", "api-x"], main: ["sub-a", "sub-b", "api-x"] };
+  const spreads = (lane, model) => lane === "auto" && model.startsWith("sub-");
+  const { url } = await startGateway(t, backend.port, { lanes, spreads });
+  const ask = (lane, first, signal) => post(url, { model: `lane-${lane}`, messages: [{ role: "user", content: first }] }, {}, signal);
+  const held = new AbortController();
+  const slow = ask("auto", "slow", held.signal).catch(() => null);
+  while (backend.seen.length < 1) await pause(5);
+  assert.equal(backend.seen[0].model, "sub-a");
+  assert.deepEqual(await (await ask("auto", "two")).json(), { served: "sub-b" });
+  assert.deepEqual(await (await ask("auto", "three")).json(), { served: "sub-b" }, "the free idle rung again, not the billed one");
+  assert.deepEqual(await (await ask("main", "plain")).json(), { served: "sub-a" }, "other lanes keep ladder order");
+  held.abort(); await slow;
+  await pause(100); // the gateway sees the client's disconnect
+  assert.deepEqual(await (await ask("auto", "after")).json(), { served: "sub-a" }, "a closed request no longer counts as busy");
+  assert.ok(!backend.seen.some((request) => request.model === "api-x"));
 });
 
 const session = (first, extra = []) => ({ model: "lane-main", messages: [{ role: "user", content: first }, ...extra] });

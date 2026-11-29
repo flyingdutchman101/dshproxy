@@ -134,7 +134,32 @@ const QUOTA_RECHECK_MS = 60 * 60 * 1000;
 
 // `quotaReset(model)` resolves to the time (ms) the provider's usage report
 // says the model's quota returns, or null when it is not used up or unknown.
-function createGateway({ upstream, resolve, describe = () => ({}), failover, sessions = null, log = () => {}, status = () => ({}), control = null, supportsImages = null, accountOf = () => null, retryDelays = [2000, 5000, 12000, 20000], quotaReset = null, quotaLookupMs = 4000, maxBodyBytes = MAX_BODY_BYTES }) {
+// `spreads(lane, model)` is true for the rungs of a lane that share its load:
+// a new conversation starts on the least busy of them instead of always on the
+// first, so parallel workers (a swarm) do not all queue on one model. Rungs it
+// is false for keep their place in the ladder, so billed backups stay last.
+function createGateway({ upstream, resolve, describe = () => ({}), failover, sessions = null, log = () => {}, status = () => ({}), control = null, supportsImages = null, accountOf = () => null, retryDelays = [2000, 5000, 12000, 20000], quotaReset = null, quotaLookupMs = 4000, maxBodyBytes = MAX_BODY_BYTES, spreads = () => false }) {
+  // Requests each model is answering right now.
+  const busy = new Map();
+  const hold = (model) => {
+    busy.set(model, (busy.get(model) || 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const left = busy.get(model) - 1;
+      if (left > 0) busy.set(model, left);
+      else busy.delete(model);
+    };
+  };
+  const spread = (lane, rungs) => {
+    const shared = rungs.filter((model) => spreads(lane, model));
+    if (shared.length < 2) return rungs;
+    // A stable sort: equally busy rungs keep the ladder's order.
+    const sorted = [...shared].sort((a, b) => (busy.get(a) || 0) - (busy.get(b) || 0));
+    let next = 0;
+    return rungs.map((model) => (spreads(lane, model) ? sorted[next++] : model));
+  };
   // A 429 that carries no time may be a throttle that passes in a minute or a
   // weekly limit that is used up. The usage report tells them apart. Never
   // rejects, and gives up after `quotaLookupMs`.
@@ -296,13 +321,20 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     const laneRungs = route.lane ? route.ladder.filter((model) => !accountCooling(model)) : route.ladder;
     const candidates = route.lane && laneRungs.length ? laneRungs : route.ladder;
     let rungs = failover.order(candidates);
+    if (route.lane) rungs = spread(route.lane, rungs);
     const sessionKey = route.lane && sessions ? sessions.keyFor(route.lane, headers, parsed) : null;
     const pinned = sessionKey ? sessions.get(sessionKey) : null;
     if (pinned && rungs.includes(pinned) && failover.coolingUntil(pinned) === null) rungs = [pinned, ...rungs.filter((model) => model !== pinned)];
 
+    // A model counts as busy from its attempt until the client's response
+    // closes, or until the request moves on to another rung.
+    let release = null;
+    res.once("close", () => release?.());
     for (let index = 0; index < rungs.length; index += 1) {
       const model = rungs[index];
       const next = rungs[index + 1];
+      release?.();
+      release = hold(model);
       let upstreamRes;
       try {
         upstreamRes = await forward(req, { ...headers }, prepareBody(raw, model, describe(model)), track);
