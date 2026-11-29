@@ -68,6 +68,7 @@ struct AddAccountSheet: View {
             .padding(22)
             .frame(width: 540)
             .onDisappear { cancelSession() }
+            .antigravityConsent(store, at: .signInSheet)
     }
 
     @ViewBuilder private var content: some View {
@@ -170,10 +171,16 @@ struct AddAccountSheet: View {
             if !account.isEmpty { Text(account) }
             Text("DSHProxy can now use this subscription. Its limits appear on the Accounts tab within a minute.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // Antigravity CLI setup was offered when this account connected (startPolling). Its progress and its
+            // ending are shown under the sign-in result, which stays as it is whatever setup comes to.
+            if p.key == "antigravity" && (store.antigravitySetup != nil || store.antigravityEnding != nil) {
+                Divider()
+                AntigravitySetupNote(store: store, ownDone: false)
+            }
             HStack {
                 Spacer()
                 Button("Add another") { step = .choose }
-                Button("Done") { store.sheet = nil }.keyboardShortcut(.defaultAction)
+                Button("Done") { store.antigravityEndingSeen(); store.sheet = nil }.keyboardShortcut(.defaultAction)
             }
         }
     }
@@ -226,6 +233,9 @@ struct AddAccountSheet: View {
                 case .ok(let account)?:
                     step = .success(p, account)
                     store.signedIn(account.isEmpty ? p.label : account)
+                    // Only here: an Antigravity proxy account has just been connected. The offer stops by
+                    // itself when the CLI is already enabled, and no ending of it changes this sign-in.
+                    if p.key == "antigravity" { Task { await store.offerAntigravityAfterSignIn() } }
                     return
                 case .error(let message)?:
                     step = .failure(p, message, retry: false)

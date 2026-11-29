@@ -21,21 +21,29 @@ async function fixture(t) {
   await mkdir(moduleDir, { recursive: true })
   await writeFile(path.join(moduleDir, 'provider.js'), `const fs = require('node:fs'); const path = require('node:path');
     exports.status = ({home}) => JSON.parse(fs.readFileSync(path.join(home,'antigravity-cli.json')));
-    exports.turn = async ({home,cwd,text,modelId,expectedRevision,signal,onText,onPermission}) => {
+    exports.turn = async ({home,cwd,text,modelId,expectedRevision,signal,onText,onPermission,allowActions,onActivity}) => {
+      if(allowActions!==undefined) throw Error('unattended flag must never be passed');
       if(expectedRevision!==exports.status({home}).revision) throw Error('stale or missing revision');
+      const act=path.join(home,'activity'); if(fs.existsSync(act)){const a=JSON.parse(fs.readFileSync(act));for(const x of a)onActivity?.(x);}
+      const why=path.join(home,'fail-reason'); if(fs.existsSync(why)){onText('partial');throw Object.assign(Error('private internals'),{reason:fs.readFileSync(why,'utf8')});}
+      const only=path.join(home,'reply-only'); if(fs.existsSync(only)){onText(fs.readFileSync(only,'utf8'));return 'unused';}
+      onText('first');
+      if(fs.existsSync(path.join(home,'hold'))) await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('cancelled')),{once:true}));
       const request={title:'Edit a file',summary:'Update example.txt',options:[{name:'Always',optionId:'persist',kind:'allow_always'},{name:'Only once',optionId:'single',kind:'allow_once'}]};
-      const custom=path.join(home,'fake-request.json'); onText('first'); const option = await onPermission(fs.existsSync(custom)?JSON.parse(fs.readFileSync(custom)):request);
+      const custom=path.join(home,'fake-request.json'); const option = await onPermission(fs.existsSync(custom)?JSON.parse(fs.readFileSync(custom)):request);
       signal.throwIfAborted(); onText(JSON.stringify([cwd,text,modelId,option])); return 'unused';
     };`)
   // Fake only the external DSHProxy setup boundary. Listing and registration
   // cannot interact with this module; only an explicit command may launch it.
   await writeFile(path.join(moduleDir,'setup.js'),`const fs=require('node:fs'),path=require('node:path');
-    exports.setup=async ({home,signal,onInstall,onConnect,onSignIn})=>{
-      const state=JSON.parse(fs.readFileSync(path.join(home,'antigravity-cli.json')));
-      for(const ask of [state.installed ? onConnect : onInstall,...(state.needsSignIn ? [onSignIn] : [])]) {
-        signal.throwIfAborted();if(await ask({signal,version:'1.2.3',bytes:98765,executable:path.join(home,'bin','agy'),url:'https://storage.googleapis.com/antigravity-public/antigravity-cli/fake/archive',noise:'UNTRUSTED TEXT'})!==true) throw Object.assign(Error('private'),{code:'SETUP_DECLINED'})
-      }
-      signal.throwIfAborted();return {...state,enabled:true};
+    exports.setup=async ({home,signal,consent})=>{
+      const state=JSON.parse(fs.readFileSync(path.join(home,'antigravity-cli.json'))), executable=path.join(home,'bin','agy');
+      signal.throwIfAborted();
+      const install=state.installed?null:{version:'1.2.3',bytes:98765,executable,url:'https://storage.googleapis.com/antigravity-public/antigravity-cli/fake/archive'};
+      if(await consent({signal,install,executable,consent:'digest',noise:'UNTRUSTED TEXT'})!==true) throw Object.assign(Error('private'),{code:'SETUP_DECLINED'})
+      signal.throwIfAborted();
+      if(state.fail) throw Object.assign(Error('private'),{code:state.fail,detail:state.detail});
+      return {...state,enabled:true,stage:state.stage??'ready',detail:state.detail};
     }`)
   let revision = 0
   const state = enabled => writeFile(path.join(root,'antigravity-cli.json'), JSON.stringify({installed:true, enabled, revision:enabled ? String(++revision) : null, models:[{id:'account/model', name:'Account Model'}]}))
@@ -64,31 +72,61 @@ function invocation(f) {
   return {commandId,agent:f.agent,rawInput:'',attachments:[],signal:controller.signal,controller}
 }
 
-for(const installed of [false,true]) test(`setup explicitly authorizes ${installed?'existing connection':'official install'} then separately opens sign-in`,async t=>{
-  const f=await fixture(t);await writeFile(path.join(f.root,'antigravity-cli.json'),JSON.stringify({installed,enabled:false,needsSignIn:true,models:[{id:'account/model'}]}))
+const pending=(f,extra={})=>writeFile(path.join(f.root,'antigravity-cli.json'),JSON.stringify({installed:true,enabled:false,models:[{id:'account/model'}],...extra}))
+for(const installed of [false,true]) test(`setup asks one question for ${installed?'a CLI already installed':'the official install'} and reports the connection`,async t=>{
+  const f=await fixture(t);await pending(f,{installed})
   assert.deepEqual(await f.adapter.listModels(),[])
-  const out=await f.services.commands.entry.handler(invocation(f));assert.equal(out.kind,'success');assert.match(out.text,/model picker/)
-  assert.equal(f.requests.length,0);assert.deepEqual(f.osPrompts.map(r=>r.action),[installed?'connect':'install','signIn'])
-  for(const r of f.osPrompts){assert.deepEqual(Object.keys(r).sort(),['action','executable','signal']);assert.equal(r.executable,path.join(f.root,'bin','agy'));assert.ok(r.signal instanceof AbortSignal)}
+  const out=await f.services.commands.entry.handler(invocation(f));assert.equal(out.kind,'success');assert.match(out.text,/model picker/);assert.match(out.text,/test message/)
+  assert.equal(f.requests.length,0);assert.equal(f.osPrompts.length,1,'one question for the whole setup')
+  const [r]=f.osPrompts;assert.deepEqual(Object.keys(r).sort(),['executable','install','signal']);assert.equal(r.install,!installed);assert.equal(r.executable,path.join(f.root,'bin','agy'));assert.ok(r.signal instanceof AbortSignal)
 })
 
-for(const [why,alter] of Object.entries({declined:f=>f.deny(),sdk:f=>{f.services.sdkSessionActivation={ready:true}},child:f=>f.child(),restricted:f=>{f.services.sandboxPolicy.resolve=()=>({mode:'workspace-write'})},never:f=>{f.services.approval.effectivePolicy=()=>'never'},lostSource:f=>{f.events.at(-1).data.source={kind:'schedule'}},wrongId:(_,inv)=>{inv.commandId='another'},aborted:(_,inv)=>inv.controller.abort(),arguments:(_,inv)=>{inv.rawInput=' text'},plan:f=>{f.services.planMode={get:()=>({active:true})}}}))test(`setup stops on ${why} without a second question`,async t=>{
-  const f=await fixture(t),inv=invocation(f);alter(f,inv);assert.equal((await f.services.commands.entry.handler(inv)).kind,'error');assert.equal(f.requests.length,0);assert.equal(f.osPrompts.length,why==='declined'?1:0)
+// The owner's sessions never ask for approval; the system dialog is the consent.
+for (const [label,alter] of Object.entries({'approvals off':f=>{f.services.approval.effectivePolicy=()=>'never'},'no approval service':f=>{delete f.services.approval}}))
+  test(`setup works in a full-access session with ${label}`,async t=>{
+    const f=await fixture(t);await pending(f);alter(f)
+    assert.equal((await f.services.commands.entry.handler(invocation(f))).kind,'success');assert.equal(f.osPrompts.length,1)
+  })
+
+for(const [why,alter] of Object.entries({declined:f=>f.deny(),sdk:f=>{f.services.sdkSessionActivation={ready:true}},child:f=>f.child(),restricted:f=>{f.services.sandboxPolicy.resolve=()=>({mode:'workspace-write'})},lostSource:f=>{f.events.at(-1).data.source={kind:'schedule'}},wrongId:(_,inv)=>{inv.commandId='another'},aborted:(_,inv)=>inv.controller.abort(),arguments:(_,inv)=>{inv.rawInput=' text'},plan:f=>{f.services.planMode={get:()=>({active:true})}}}))test(`setup stops on ${why} without a second question`,async t=>{
+  const f=await fixture(t),inv=invocation(f);await pending(f);alter(f,inv);assert.equal((await f.services.commands.entry.handler(inv)).kind,'error');assert.equal(f.requests.length,0);assert.equal(f.osPrompts.length,why==='declined'?1:0)
+})
+
+for (const [label,change,expected] of [
+  ['sandbox',s=>{s.sandboxPolicy.resolve=()=>({mode:'workspace-write'})},/use an existing full-access session/i],
+  ['pending plan',s=>{s.planMode={get:()=>({pending:true})}},/leave plan mode or cancel the pending plan request/i],
+  ['unknown failure',s=>{s.sandboxPolicy.resolve=()=>{throw Object.assign(Error('SENSITIVE_DIAGNOSTIC'),{code:'HOST_FULL_ACCESS_REQUIRED'})}},/setup is unavailable/i],
+]) test(`setup policy guidance: ${label}`,async t=>{
+  const f=await fixture(t);await pending(f);change(f.services);const out=await f.services.commands.entry.handler(invocation(f))
+  assert.equal(out.kind,'error');assert.match(out.text,expected);assert.doesNotMatch(out.text,/SENSITIVE_DIAGNOSTIC|\bAsk\b/);assert.equal(f.osPrompts.length,0)
+})
+
+// Each way setup can stop tells the person what to do next.
+for (const [fail,expected] of [
+  ['SETUP_VERIFICATION',/verify your account/i],['SETUP_SIGNIN_FAILED',/sign-in did not finish/i],['SETUP_TIMEOUT',/sign-in/i],
+  ['SETUP_DISCOVERY_FAILED',/could not list/i],['SETUP_INSTALL_FAILED',/could not be installed/i],['SETUP_BUSY',/already in progress/i],
+]) test(`setup explains ${fail}`,async t=>{
+  const f=await fixture(t);await pending(f,{fail,detail:'PRIVATE \u202e detail'})
+  const out=await f.services.commands.entry.handler(invocation(f));assert.equal(out.kind,'error');assert.match(out.text,expected);assert.doesNotMatch(out.text,/PRIVATE|private|\u202e/)
+})
+test('setup that connects but gets an odd test reply says so in Google\'s words, made safe',async t=>{
+  const f=await fixture(t);await pending(f,{stage:'test-failed',detail:'You have reached\u202e your limit. '+'x'.repeat(400)})
+  const out=await f.services.commands.entry.handler(invocation(f));assert.equal(out.kind,'success');assert.match(out.text,/You have reached your limit\./);assert.doesNotMatch(out.text,/\u202e/);assert.ok(out.text.length<700)
 })
 
 test('a scripted DSH answer cannot authorize setup without an OS decision',async t=>{
-  const f=await fixture(t),inv=invocation(f);f.platform.confirmSetup=async()=>false
+  const f=await fixture(t),inv=invocation(f);await pending(f);f.platform.confirmSetup=async()=>false
   const out=await f.services.commands.entry.handler(inv);assert.equal(out.kind,'error');assert.match(out.text,/declined/);assert.equal(f.requests.length,0)
 })
 
 test('SDK activation while native confirmation is open invalidates it',async t=>{
-  const f=await fixture(t),inv=invocation(f);f.platform.confirmSetup=async()=>{f.services.sdkSessionActivation={ready:true};return true}
+  const f=await fixture(t),inv=invocation(f);await pending(f);f.platform.confirmSetup=async()=>{f.services.sdkSessionActivation={ready:true};return true}
   assert.equal((await f.services.commands.entry.handler(inv)).kind,'error');assert.equal(f.requests.length,0)
 })
 
 test('revoking setup while consent is open stops the rest of onboarding',async t=>{
-  const f=await fixture(t),inv=invocation(f),ask=f.platform.confirmSetup
-  f.platform.confirmSetup=async r=>{const answer=await ask(r);for(const notify of f.listeners) notify(f.agent.session,{type:'approval/policy'});return answer}
+  const f=await fixture(t),inv=invocation(f),ask=f.platform.confirmSetup;await pending(f)
+  f.platform.confirmSetup=async r=>{const answer=await ask(r);for(const notify of f.listeners) notify(f.agent.session,{type:'sandbox/mode'});return answer}
   const out=await f.services.commands.entry.handler(inv);assert.equal(out.kind,'error');assert.match(out.text,/cancelled/);assert.equal(f.osPrompts.length,1);assert.equal(f.requests.length,0)
 })
 
@@ -116,14 +154,36 @@ for (const [label,alter] of Object.entries({
   readOnly:f=>{f.services.sandboxPolicy.resolve=()=>({mode:'read-only'})},
   confined:f=>{f.services.sandboxPolicy.resolve=()=>({mode:'workspace-write'})},
   noPolicy:f=>{delete f.services.sandboxPolicy}, unknownPolicy:f=>{f.services.sandboxPolicy.resolve=()=>({})},
-  neverApprove:f=>{f.services.approval.effectivePolicy=()=>'never'}, noApprovalPolicy:f=>{delete f.services.approval},
   plan:f=>{f.services.planMode={get:()=>({active:true})}}, pendingPlan:f=>{f.services.planMode={get:()=>({active:false,pending:true})}},
+  neverApprove:f=>{f.services.approval.effectivePolicy=()=>'never'}, noApprovalPolicy:f=>{delete f.services.approval}, noQuestions:f=>{delete f.services.userQuestions},
   missingCwd:f=>{delete f.services.workingDirectory},
-})) test(`refuses ${label} without asking or starting the CLI`, async t=>{
+})) test(`refuses ${label} without starting the CLI`, async t=>{
   const f=await fixture(t); alter(f)
   const chunks=await Array.fromAsync(f.adapter.stream(f.options))
   assert.deepEqual(chunks.map(c=>c.type),['finish']); assert.equal(chunks[0].reason.kind,'error'); assert.equal(f.requests.length,0)
 })
+
+// Step shapes recorded from the installed Harness (28 Nov 2026), text replaced.
+// Host context is committed after the human message; none of it is forwarded.
+const hostContext=(kind,extra={})=>({type:'user/message',data:{id:`ctx-${kind}`,role:'user',source:{kind,...extra},content:[{type:'text',text:`HOST ${kind}`}]}})
+for (const [label,arrange] of Object.entries({
+  'the first message of a new session':f=>{f.events.splice(2,0,{type:'system/message',data:{}});f.events.push(hostContext('agent-instructions',{form:'instructions'}),hostContext('runtime-context',{form:'snapshot'}),hostContext('skill-catalog',{form:'catalog'}),hostContext('time-context',{form:'snapshot'}))},
+  'the message sent right after the user enables approvals':f=>{f.events.splice(2,0,hostContext('user-approval'));f.events.push(hostContext('runtime-context',{form:'snapshot'}))},
+  'the message sent right after leaving plan mode':f=>{f.events.splice(2,0,hostContext('plan-mode',{form:'notice'}))},
+})) test(`sends only the human text for ${label}`,async t=>{
+  const f=await fixture(t); arrange(f)
+  const chunks=await Array.fromAsync(f.adapter.stream(f.options))
+  assert.equal(chunks.at(-1).reason.kind,'stop',chunks.at(-1).reason.failure?.message)
+  assert.deepEqual(JSON.parse(chunks[2].text).slice(0,3),[f.root,'Build it','account/model'],'host context is never sent with the prompt')
+})
+
+// Messages written by automation or other agents share the user role.
+for (const kind of ['team-message','agent-message','subagent-settled','tool-jobs','tool-goal','webhook','cordis-host-runner','user-question-reply','skill-invocation','session-reference','some-future-kind'])
+  test(`refuses a step that also carries a ${kind} message`,async t=>{
+    const f=await fixture(t); f.events.push(hostContext(kind,{form:'notice'}))
+    const chunks=await Array.fromAsync(f.adapter.stream(f.options))
+    assert.deepEqual(chunks.map(c=>c.type),['finish']); assert.equal(chunks[0].reason.kind,'error'); assert.equal(f.requests.length,0)
+  })
 
 test('skipped turn consent starts nothing',async t=>{
   const f=await fixture(t); f.deny()
@@ -158,6 +218,53 @@ test('reconnection under the same model cannot consume an old approval',async t=
   const chunks=await Array.fromAsync(f.adapter.stream(f.options));assert.deepEqual(chunks.map(c=>c.type),['finish']);assert.match(chunks[0].reason.failure.message,/connection changed/)
 })
 
+// The first live turn showed only Google's notice; say what to do about it.
+test('a reply that is only Google\'s verification notice ends with what to do',async t=>{
+  const f=await fixture(t);await writeFile(path.join(f.root,'reply-only'),'\n⚠ Verification Required\n')
+  const chunks=await Array.fromAsync(f.adapter.stream(f.options)), finish=chunks.at(-1)
+  assert.equal(finish.reason.kind,'error');assert.match(finish.reason.failure.message,/verify your account/i);assert.match(finish.reason.failure.message,/agy/)
+})
+test('an ordinary reply that mentions verification is left alone',async t=>{
+  const f=await fixture(t);await writeFile(path.join(f.root,'reply-only'),'Verification required for the deploy step is described in docs/release.md.')
+  assert.equal((await Array.fromAsync(f.adapter.stream(f.options))).at(-1).reason.kind,'stop')
+})
+
+// A failed turn says why in terms the person can act on (the first long task
+// was ended by a time limit and reported as a "local connection" problem).
+for (const [reason,expected] of [
+  ['silent',/stopped reporting/i],['timeout',/did not answer in time/i],['limit',/more data or more actions/i],
+  ['stopped',/ended the turn early/i],['revoked',/no longer/i],['something-new',/did not complete the requested turn/i],
+]) test(`a turn that fails because of "${reason}" is explained without internals`,async t=>{
+  const f=await fixture(t);await writeFile(path.join(f.root,'fail-reason'),reason)
+  const finish=(await Array.fromAsync(f.adapter.stream(f.options))).at(-1)
+  assert.equal(finish.reason.kind,'error');assert.match(finish.reason.failure.message,expected);assert.doesNotMatch(finish.reason.failure.message,/private|internals/)
+})
+
+// While a long turn runs the CLI says what it is doing; show it as live activity
+// (a collapsed reasoning block) instead of an empty wait.
+test('the CLI\'s thoughts and tool steps appear as live activity beside the answer',async t=>{
+  const f=await fixture(t)
+  await writeFile(path.join(f.root,'activity'),JSON.stringify([{type:'thought',text:'Looking at the files.'},{type:'tool',status:'in_progress',title:'git status\n--short'},{type:'tool',status:'completed',title:'git status\n--short'}]))
+  const chunks=await Array.fromAsync(f.adapter.stream(f.options))
+  const types=chunks.map(c=>c.type)
+  assert.deepEqual(types.slice(0,2),['block-start','block-start'])
+  assert.equal(chunks[0].blockType,'text');assert.equal(chunks[1].blockType,'reasoning');assert.equal(chunks[1].index,1)
+  const reasoning=chunks.filter(c=>c.type==='reasoning-delta').map(c=>c.text).join('')
+  assert.match(reasoning,/Looking at the files\./);assert.match(reasoning,/git status/);assert.doesNotMatch(reasoning,/\n--short/,'control characters are stripped')
+  const blocks=chunks.filter(c=>c.type==='block-end')
+  assert.deepEqual(blocks.map(b=>b.block.type),['reasoning','text'])
+  assert.match(blocks[1].block.text,/^first\[/); assert.equal(chunks.at(-1).reason.kind,'stop')
+})
+test('a turn with no activity has no reasoning block',async t=>{
+  const f=await fixture(t);const chunks=await Array.fromAsync(f.adapter.stream(f.options))
+  assert.deepEqual(chunks.map(c=>c.type),['block-start','text-delta','text-delta','block-end','finish'])
+})
+test('cancelling stops a turn that is already streaming',async t=>{
+  const f=await fixture(t), controller=new AbortController(); await writeFile(path.join(f.root,'hold'),'')
+  const stream=f.adapter.stream({...f.options,signal:controller.signal});assert.equal((await stream.next()).value.type,'block-start');assert.equal((await stream.next()).value.text,'first')
+  controller.abort();assert.equal((await stream.next()).value.reason.kind,'aborted');await stream.return();assert.equal(f.listeners.size,0)
+})
+
 test('steering sends only the new human message and never retries the same step',async t=>{
   const f=await fixture(t);await Array.fromAsync(f.adapter.stream(f.options))
   const again=await Array.fromAsync(f.adapter.stream(f.options));assert.equal(again[0].reason.kind,'error');assert.equal(f.requests.length,2)
@@ -187,4 +294,14 @@ test('catalog follows enabled account ids; exact model lookup fails when disable
   assert.deepEqual((await adapter.listModels('antigravity-cli')).map(x=>[x.provider,x.id,x.name]),[['antigravity-cli','account/model','Account Model']]); await state(false)
   assert.deepEqual(await adapter.listModels('antigravity-cli'),[])
   await assert.rejects(adapter.resolveModel('antigravity-cli','account/model'))
+})
+
+// Harness refuses to switch a session to a model whose exact metadata has no
+// context capacity ("configure contextWindow on that adapter model").
+test('exact model metadata declares the context capacity Harness needs to switch to it',async t=>{
+  const {adapter}=await fixture(t)
+  for (const model of [await adapter.resolveModel('antigravity-cli','account/model'),(await adapter.prepareCall('antigravity-cli','account/model')).model]) {
+    assert.deepEqual([model.provider,model.id,model.name],['antigravity-cli','account/model','Account Model'])
+    assert.ok(Number.isInteger(model.context?.contextWindow) && model.context.contextWindow > 0,'positive integer context window')
+  }
 })

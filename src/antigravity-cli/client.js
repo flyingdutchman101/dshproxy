@@ -1,11 +1,15 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { spawnOwned } = require('./process-tree');
+const { setTimeout: teardownTimeout } = require('node:timers');
 const path = require('node:path');
 const { version } = require('../../package.json');
 
 const FRAME = 1024 * 1024, BUDGET = 8 * FRAME;
-const HANDSHAKE_MS = 30_000, TURN_MS = 300_000;
+const HANDSHAKE_MS = 30_000, TURN_MS = 300_000, PROBE_MS = 60_000;
+// JSON.parse may return a slice backed by the entire incoming frame. Retained
+// strings must own their storage, even when a large tool payload shares a frame.
+const ownText = v => Buffer.from(v,'utf16le').toString('utf16le');
 const string = v => typeof v === 'string' && v.length > 0;
 
 function modelConfig(options) {
@@ -31,6 +35,8 @@ function catalog(session) {
 // Use the installed CLI's own login. Never inherit provider keys, agent socket
 // overrides, plugin hooks or executable-injection settings such as NODE_OPTIONS.
 const ENV_KEYS = new Set(('path pathext home userprofile systemroot windir tmp temp tmpdir appdata localappdata lang lc_all lc_ctype xdg_runtime_dir dbus_session_bus_address __cf_user_text_encoding systemdrive homedrive homepath logname user username xdg_config_home xdg_data_home xdg_cache_home').split(' '));
+// The agent's own short explanation, made safe to show: no control or direction marks.
+const said = v => typeof v === 'string' ? v.replace(/[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,'').trim().slice(0,300) : '';
 const clean = (v, max) => string(v) && v.length <= max && !/[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u.test(v);
 
 const onlyKeys = (v, keys) => v !== null && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every(k => keys.includes(k));
@@ -85,7 +91,13 @@ function permissionDisplay(id, p, sessionCwd) {
   return {sessionId:p.sessionId, requestId:id, toolCallId:call.toolCallId, title:call.title, summary, options};
 }
 
-async function connect({ executable, cwd, signal, onPermission, onText, spawnImpl = spawn }) {
+// authenticate: an ACP auth method id (for example 'oauth-personal'). The CLI
+// opens the browser itself and answers when sign-in ends, so there is no deadline
+// here; the caller's signal is the way out.
+// onActivity reports what the CLI is doing, for display only: its thoughts and
+// each tool step of this session. Nothing is granted or decided by it.
+async function connect({ executable, cwd, signal, assertCurrent, onPermission, allowActions = false, authenticate, onText, onActivity, spawnImpl = spawnOwned }) {
+  if (allowActions !== false) throw Object.assign(Error('Unattended actions are not supported; each action requires review'),{code:'ACP_REVIEW_REQUIRED'});
   signal?.throwIfAborted();
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => ENV_KEYS.has(key.toLowerCase())));
   // libuv restores missing LOGONSERVER and USERDOMAIN from the Windows parent.
@@ -93,6 +105,7 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
   if (process.platform==='win32') Object.assign(env,{LOGONSERVER:'',USERDOMAIN:''});
   // Node's spawn helper otherwise re-inherits this setting after our filter.
   env.NODE_V8_COVERAGE=undefined;
+  assertCurrent?.();
   const child = spawnImpl(executable, ['acp','--sandbox'], { cwd, env, stdio:['pipe','pipe','ignore'], windowsHide:true, shell:false });
   let ended, exited = false, killTimer, sessionId, active, pending, seq = 0, budget = 0;
   // Windows keeps the child's cwd locked until termination, even after stdin EOF.
@@ -110,8 +123,8 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
     if (!exited) {
       try { if (active && sessionId) send({method:'session/cancel',params:{sessionId}}); } catch { /* disconnected */ }
       child.stdin.end();
-      killTimer = setTimeout(() => {
-        child.kill('SIGKILL');
+      killTimer = teardownTimeout(() => {
+        child.kill('SIGTERM'); // The guardian owns the group/job; never signal a saved descendant PID.
         // A descendant could keep an inherited pipe open after the ACP child
         // exits. Drop our pipe handles too, so ChildProcess 'close' can fire.
         child.stdin.destroy(); child.stdout.destroy();
@@ -127,9 +140,10 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
   child.stdout.on('end',()=>close(Error('ACP agent disconnected')));
   function rpc(method, params, ms = HANDSHAKE_MS) {
     if (ended) return Promise.reject(ended);
+    assertCurrent?.(); signal?.throwIfAborted();
     const id = ++seq; budget = 0;
     return new Promise((resolve,reject) => {
-      const timer = setTimeout(()=>close(Error(`ACP ${method} timed out`)), ms);
+      const timer = ms ? setTimeout(()=>close(Object.assign(Error(`ACP ${method} timed out`),{reason:'timeout'})), ms) : null;
       pending = {id,method,resolve,reject,timer};
       try { send({id,method,params}); } catch (e) { close(e); }
     });
@@ -139,9 +153,10 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
     if (!(Number.isSafeInteger(id) || clean(id,256))) throw Error('Invalid ACP permission request id');
     const turn = active, request = pending;
     if (request?.method !== 'session/prompt') return cancelled();
-    if (turn.seen.has(id) || turn.seen.size >= 128) throw Error('Ambiguous or excessive ACP permission requests');
-    turn.seen.add(id);
-    if (params?.sessionId !== sessionId || !onPermission || turn.deciding) return cancelled();
+    if (turn.seen.has(id) || turn.seen.size >= 128) throw Object.assign(Error('Ambiguous or excessive ACP permission requests'),{reason:'limit'});
+    turn.seen.add(typeof id === 'string' ? ownText(id) : id);
+    if (params?.sessionId !== sessionId) return cancelled();
+    if (!turn.modelId || !onPermission || turn.deciding) return cancelled();
     const display = permissionDisplay(id,params,path.resolve(cwd));
     if (!display) return cancelled();
     const allowed = new Set(display.options.map(o => o.optionId));
@@ -155,7 +170,7 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
       send({id,result:{outcome:{outcome:'selected',optionId:answer}}});
     })().catch(close);
   }
-  function receive(m) {
+  function handle(m) {
     if (m?.jsonrpc !== '2.0') throw Error('Invalid ACP envelope');
     if (m.method) {
       if (Object.hasOwn(m,'id') && m.method === 'session/request_permission') return permission(m.id,m.params);
@@ -165,7 +180,23 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
         if (u?.sessionUpdate === 'config_option_update' && active.configId &&
             modelConfig(u.configOptions)?.currentValue !== active.modelId) throw Error('ACP model changed during turn');
         if (pending?.method === 'session/prompt' && u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && typeof u.content.text === 'string') {
-          active.chunks.push(u.content.text); onText?.(u.content.text);
+          const text = u.content.text;
+          if (text) {
+            active.bytes += Buffer.byteLength(text);
+            if (active.bytes > BUDGET || active.chunks.length >= 8192) throw Object.assign(Error('ACP response retention limit exceeded'),{reason:'limit'});
+            const owned = ownText(text); active.chunks.push(owned); onText?.(owned);
+          }
+        }
+        if (pending?.method === 'session/prompt' && u?.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text' && typeof u.content.text === 'string' && u.content.text) {
+          onActivity?.({type:'thought', text:u.content.text});
+        }
+        // Bound the number and size of outstanding tool identities.
+        if (pending?.method === 'session/prompt' && (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') && string(u.toolCallId)) {
+          const running = u.status === 'pending' || u.status === 'in_progress' || u.status === undefined;
+          if (!clean(u.toolCallId,256) || (running && !active.tools.has(u.toolCallId) && active.tools.size >= 1024)) throw Object.assign(Error('ACP tool tracking limit exceeded'),{reason:'limit'});
+          if (running) active.tools.set(ownText(u.toolCallId), true);
+          else active.tools.delete(u.toolCallId);
+          if (u.sessionUpdate === 'tool_call' || !running) onActivity?.({type:'tool', id:u.toolCallId, status:running ? (u.status ?? 'in_progress') : u.status, title:said(u.title).slice(0,200)});
         }
       }
       return;
@@ -173,7 +204,7 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
     if (!pending || m.id !== pending.id) return;
     if (active?.deciding) throw Error('ACP turn ended with a pending permission');
     const p = pending; pending = null; clearTimeout(p.timer);
-    if (m.error || !Object.hasOwn(m,'result')) p.reject(Error('ACP agent rejected request'));
+    if (m.error || !Object.hasOwn(m,'result')) p.reject(Object.assign(Error('ACP agent rejected request'), m.error ? {acpCode:m.error.code, detail:said(m.error.message)} : {}));
     else p.resolve(m.result);
   }
   let pieces = [], length = 0;
@@ -181,15 +212,15 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
     if (ended) return;
     try {
       budget += chunk.length;
-      if (budget > BUDGET) throw Error('ACP input budget exceeded');
+      if (budget > BUDGET) throw Object.assign(Error('ACP input budget exceeded'),{reason:'limit'});
       for (let start=0; start<chunk.length;) {
         const nl = chunk.indexOf(10,start), end = nl < 0 ? chunk.length : nl;
         length += end-start;
-        if (length > FRAME) throw Error('ACP frame limit exceeded');
+        if (length > FRAME) throw Object.assign(Error('ACP frame limit exceeded'),{reason:'limit'});
         pieces.push(chunk.subarray(start,end));
         if (nl < 0) break;
         const line = Buffer.concat(pieces,length).toString('utf8'); pieces = []; length = 0;
-        if (line.trim()) receive(JSON.parse(line));
+        if (line.trim()) handle(JSON.parse(line));
         start = nl+1;
       }
     } catch (e) { close(e instanceof SyntaxError ? Error('Invalid ACP JSON') : e); }
@@ -198,7 +229,14 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
     if (signal?.aborted) abort();
     const init = await rpc('initialize',{protocolVersion:1,clientInfo:{name:'dshproxy',version},clientCapabilities:{}});
     if (init?.protocolVersion !== 1) throw Error('Unsupported ACP protocol version');
-    const session = await rpc('session/new',{cwd:path.resolve(cwd),mcpServers:[]});
+    if (authenticate !== undefined) {
+      if (!Array.isArray(init.authMethods) || !init.authMethods.some(method => method?.id === authenticate)) throw Object.assign(Error('ACP sign-in method not offered'),{code:'AUTH_UNSUPPORTED'});
+      try { await rpc('authenticate',{methodId:authenticate},0); }
+      catch (e) { throw Object.hasOwn(e,'acpCode') ? Object.assign(Error('ACP sign-in did not finish'),{code:'AUTH_FAILED',detail:e.detail}) : e; }
+    }
+    let session;
+    try { session = await rpc('session/new',{cwd:path.resolve(cwd),mcpServers:[]}); }
+    catch (e) { throw e.acpCode === -32000 ? Object.assign(Error('ACP sign-in required'),{code:'AUTH_REQUIRED'}) : e; }
     sessionId = session?.sessionId;
     if (!string(sessionId)) throw Error('Missing ACP session');
     const { models, configId } = catalog(session);
@@ -208,7 +246,7 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
       if (active) throw Error('ACP turn already active');
       if (!ids.has(modelId)) throw Error('Unknown model for ACP session');
       if (typeof text !== 'string' || Buffer.byteLength(text) > FRAME) throw Error('Invalid ACP prompt');
-      active = { modelId, configId, chunks:[], seen:new Set(), deciding:false };
+      active = { modelId, configId, chunks:[], bytes:0, seen:new Set(), deciding:false, tools:new Map() };
       try {
         if (configId) {
           const result = await rpc('session/set_config_option',{sessionId,configId,value:modelId});
@@ -222,12 +260,25 @@ async function connect({ executable, cwd, signal, onPermission, onText, spawnImp
         }
         if (canSend !== undefined && canSend() !== true) throw Error('ACP turn cancelled');
         const result = await rpc('session/prompt',{sessionId,prompt:[{type:'text',text}]},TURN_MS);
+        if (result?.stopReason !== 'end_turn') throw Object.assign(Error('ACP turn did not complete'),{reason:'stopped',detail:said(result?.stopReason)});
+        return active.chunks.join('');
+      } catch (e) { close(e); throw e; }
+      finally { active = null; }
+    }
+    // Readiness probes use the CLI's current model and never grant actions.
+    async function ask(text, ms = PROBE_MS) {
+      if (ended) throw ended;
+      if (active) throw Error('ACP turn already active');
+      if (typeof text !== 'string' || Buffer.byteLength(text) > FRAME) throw Error('Invalid ACP prompt');
+      active = { modelId:null, configId:null, chunks:[], bytes:0, seen:new Set(), deciding:false, tools:new Map() };
+      try {
+        const result = await rpc('session/prompt',{sessionId,prompt:[{type:'text',text}]},ms);
         if (result?.stopReason !== 'end_turn') throw Error('ACP turn did not complete');
         return active.chunks.join('');
       } catch (e) { close(e); throw e; }
       finally { active = null; }
     }
-    return { models, prompt, close:()=>{close();return closed;} };
+    return { models, prompt, ask, close:()=>{close();return closed;} };
   } catch (e) { close(e); await closed; throw e; }
 }
 

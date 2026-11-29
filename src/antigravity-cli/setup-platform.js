@@ -63,7 +63,8 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
           }
         }
       }
-      if(!(await inspect.lstat(dest)).isFile())throw Error();
+      const leaf=await inspect.lstat(dest);
+      if(!leaf.isFile() || (platform==='darwin' && (![0,geteuid()].includes(leaf.uid) || (leaf.mode&2) || ((leaf.mode&16) && ![0,80].includes(leaf.gid)))))throw Error();
       await inspect.access(dest,fs.constants.X_OK);return dest;
     }catch{throw Object.assign(Error(advice),{code:'SETUP_UNSAFE_EXECUTABLE'});}
   }}={}) {
@@ -77,14 +78,61 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
     const executable = windows ? paths.join(root,'agy','bin','agy.exe') : paths.join(root,'.local','bin','agy');
     return {version:VERSION,url:BASE+r[0],bytes:r[1],sha512:r[2],executable};
   }
-  async function install({signal:caller}={}) {
+  const declined=()=>Object.assign(Error('Antigravity CLI setup requires an unelevated user session'),{code:'SETUP_DECLINED'});
+  const unsafe=()=>Object.assign(Error('Untrusted CLI path. Reinstall the CLI in its official per-user location.'),{code:'SETUP_UNSAFE_EXECUTABLE'});
+  // Inspect the agreed per-user root and every component beneath it. Never
+  // follow a redirected bin directory merely because the leaf looks regular.
+  async function checkDirectories(target,creating) {
+    const root=windows?env.LOCALAPPDATA:home;
+    const perUser=target===installerInfo().executable;
+    const base=perUser?root:paths.parse(target).root;
+    const rel=paths.relative(base,paths.dirname(target));
+    let dir=base;
+    try {
+      for(const part of ['',...rel.split(paths.sep).filter(Boolean)]) {
+        if(part)dir=paths.join(dir,part);
+        let st;try{st=await inspect.lstat(dir);}catch(e){if(creating && part && e.code==='ENOENT')return;throw e;}
+        if(st.isSymbolicLink() || !st.isDirectory())throw unsafe();
+        if(!windows && (!([0,geteuid()].includes(st.uid)) || (st.mode&2) || ((st.mode&16) && (perUser || ![0,80].includes(st.gid)))))throw unsafe();
+      }
+    }catch{throw unsafe();}
+  }
+  // A plan digest replaces only the question. This noninteractive guard is
+  // also run by the installer, terminal launcher and each setup ACP launch.
+  async function preflight({install,executable,signal}={}) {
+    signal?.throwIfAborted();
+    const info=installerInfo(), target=executable??(install?info.executable:null);
+    if(typeof install!=='boolean' || !safeDisplayPath(target) ||
+      !(target===info.executable || (!install && !windows && ['/opt/homebrew/bin/agy','/usr/local/bin/agy','/usr/bin/agy'].includes(target))))throw Object.assign(unsafe(),{code:'SETUP_INVALID_PATH'});
+    if(windows){
+      const root=env.SystemRoot??env.SYSTEMROOT;
+      if(!/^[a-z]:\\windows$/i.test(root))throw declined();
+      const ps=paths.join(root,'System32','WindowsPowerShell','v1.0');
+      try {
+        const {stdout}=await exec(paths.join(ps,'powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',
+          "$ErrorActionPreference='Stop'; $id=[System.Security.Principal.WindowsIdentity]::GetCurrent(); if ([System.Security.Principal.WindowsPrincipal]::new($id).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }; [Console]::WriteLine('unelevated')"],
+          {signal,shell:false,windowsHide:true,timeout:10000,maxBuffer:128,cwd:ps,env:{SystemRoot:root,WINDIR:root,PATH:paths.join(root,'System32')}});
+        if(!['unelevated\n','unelevated\r\n'].includes(stdout))throw declined();
+      }catch{signal?.throwIfAborted();throw declined();}
+    }else if(!Number.isSafeInteger(geteuid()) || geteuid()<=0)throw declined();
+    await checkDirectories(target,install);
+    if(install){
+      try { if((await inspect.lstat(target)).isSymbolicLink())throw unsafe(); }
+      catch(e){if(e.code!=='ENOENT')throw unsafe();}
+    }
+    const resolved=install?target:(await checkExe(target))??target;
+    signal?.throwIfAborted();return resolved;
+  }
+  async function install({signal:caller,assertCurrent}={}) {
     const deadline=AbortSignal.timeout(180_000),signal=caller?AbortSignal.any([caller,deadline]):deadline;
     signal.throwIfAborted();
     const info=installerInfo(),fp=fs.promises;
+    await preflight({install:true,executable:info.executable,signal});
     const root=windows?env.LOCALAPPDATA:home;
     const parts=windows?['agy','bin']:['.local','bin'];
     let dir=await fp.realpath(root);
     for(const part of parts){
+      assertCurrent?.(); signal.throwIfAborted();
       dir=paths.join(dir,part);
       try {await fp.mkdir(dir,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
       const st=await fp.lstat(dir);
@@ -95,6 +143,7 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
     const stage=await fp.mkdtemp(paths.join(dir,'.agy-install-'));
     const payload=paths.join(stage,'download'),binary=windows?payload:paths.join(stage,'binary');
     try {
+      assertCurrent?.(); signal.throwIfAborted();
       const response=await fetchImpl(info.url,{signal,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
       const len=response.headers.get('content-length');
       if(response.status!==200 || response.redirected || (response.url && response.url!==info.url) || !response.body || (len!==null && Number(len)!==info.bytes)) {
@@ -106,6 +155,8 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
       if(!windows) await extract(payload,binary,signal);
       await fp.chmod(binary,0o700);signal.throwIfAborted();
       // Hard link is atomic and cannot replace an existing file, unlike rename.
+      await preflight({install:true,executable:info.executable,signal});
+      assertCurrent?.(); signal.throwIfAborted();
       await fp.link(binary,target);
       return {executable:info.executable,version:info.version};
     } finally {
@@ -115,12 +166,10 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
       await fp.rmdir(stage);
     }
   }
-  async function signIn({executable,signal}={}) {
+  async function signIn({executable,expectedPath,signal,assertCurrent}={}) {
     signal?.throwIfAborted();
-    const allowed=[installerInfo().executable];
-    if(!windows)allowed.push('/opt/homebrew/bin/agy','/usr/local/bin/agy','/usr/bin/agy');
-    if(!allowed.includes(executable) || !safeDisplayPath(executable))throw Error('Untrusted CLI path for interactive sign-in');
-    executable=(await checkExe(executable))??executable;signal?.throwIfAborted();
+    executable=await preflight({install:false,executable,signal});
+    if(expectedPath!==undefined && executable!==expectedPath)throw Object.assign(Error('Setup changed'),{code:'SETUP_CHANGED'});
     const osKeys=new Set(['home','userprofile','localappdata','appdata','username','user','logname','systemroot','windir','systemdrive','tmp','temp','tmpdir','lang','lc_all','lc_ctype']);
     const cleanEnv=Object.fromEntries(Object.entries(env).filter(([k])=>osKeys.has(k.toLowerCase())));
     const options={signal,shell:false,windowsHide:true,timeout:10_000,killSignal:'SIGKILL',maxBuffer:8192,cwd:windows?env.LOCALAPPDATA:home,env:cleanEnv};
@@ -139,29 +188,30 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
       // inject shell syntax or type into an existing interactive terminal.
       program='/usr/bin/open';args=['-a','/System/Applications/Utilities/Terminal.app',executable];cleanEnv.PATH='/usr/bin:/bin';
     }
+    assertCurrent?.(); signal?.throwIfAborted();
     try {await exec(program,args,options);} catch {signal?.throwIfAborted();throw Error('Could not open a visible terminal for CLI sign-in');}
     return {opened:true};
   }
-  async function confirmSetup({action,executable,signal}={}) {
+  // One question for the whole setup (spec 0022). install: true when the pinned
+  // release will be downloaded; otherwise `executable` is the CLI already present.
+  async function confirmSetup({install,executable,signal}={}) {
     // This is deliberately independent of agent-answerable SDK questions. The
     // helper displays data as text; only its exact affirmative result authorizes.
+    // It has no time limit: an unanswered question must still be there when the
+    // person looks for it. The caller's signal is the only other way to end it.
     try {
       signal?.throwIfAborted();
       const info=installerInfo();
-      if(!windows && geteuid()===0)return false;
-      if(!['install','signIn','connect'].includes(action))return false;
-      const target=action==='install'?info.executable:executable;
-      if(!safeDisplayPath(target))return false;
-      const allowed=[info.executable];
-      if(!windows)allowed.push('/opt/homebrew/bin/agy','/usr/local/bin/agy','/usr/bin/agy');
-      if(!allowed.includes(target))return false;
-      const resolved=action==='install'?target:(await checkExe(target))??target;
-      let text;
-      if(action==='install')text=`Allow DSHProxy to download and install Google Antigravity CLI ${info.version}, then run it to discover your account's models?\n\nSource: ${info.url}\nDownload size: ${info.bytes} bytes\nInstall at: ${target}`;
-      if(action==='connect')text=`Allow DSHProxy to run this Google Antigravity CLI to discover your account's models and enable them in DSHProxy?\n\nExecutable: ${target}`;
-      if(action==='signIn')text=`Allow DSHProxy to open this Google Antigravity CLI in a visible terminal for you to sign in? You control the Google sign-in.\n\nExecutable: ${target}`;
-      if(resolved!==target)text+=`\nResolved executable: ${resolved}`;
-      const opts={signal,shell:false,windowsHide:true,timeout:90_000,killSignal:'SIGKILL',maxBuffer:1024,env:{DSHPROXY_AGY_DISCLOSURE:text}};
+      const target=install?info.executable:executable;
+      const resolved=await preflight({install,executable:target,signal});
+      const steps=[];
+      if(install)steps.push(`Download and install Google Antigravity CLI ${info.version}\n   Source: ${info.url}\n   Download size: ${info.bytes} bytes\n   Install at: ${target}`);
+      else steps.push(`Use the Google Antigravity CLI already installed\n   Program: ${target}${resolved!==target?`\n   Resolved program: ${resolved}`:''}`);
+      steps.push("Open Google's sign-in if you are not signed in. You sign in yourself; DSHProxy does not see your password.");
+      steps.push("Read your account's model list.");
+      steps.push('Send one short test message. This uses a little of your Google quota.');
+      const text=`Allow DSHProxy to set up Google Antigravity CLI?\n\n${steps.map((step,i)=>`${i+1}. ${step}`).join('\n')}`;
+      const opts={signal,shell:false,windowsHide:true,killSignal:'SIGKILL',maxBuffer:1024,env:{DSHPROXY_AGY_DISCLOSURE:text}};
       let cmd,args;
       if(windows){
         const root=env.SystemRoot??env.SYSTEMROOT;
@@ -170,16 +220,16 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
         cmd=paths.join(ps,'powershell.exe');opts.cwd=ps;
         Object.assign(opts.env,{SystemRoot:root,WINDIR:root,PATH:paths.join(root,'System32'),PSModulePath:paths.join(ps,'Modules')});
         // OKCancel with Button2 (Cancel) focused. Closing the dialog is never OK.
-        args=['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',"$ErrorActionPreference='Stop'; $identity=[System.Security.Principal.WindowsIdentity]::GetCurrent(); $principal=[System.Security.Principal.WindowsPrincipal]::new($identity); if ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }; Microsoft.PowerShell.Utility\\Add-Type -AssemblyName System.Windows.Forms; $answer=[System.Windows.Forms.MessageBox]::Show($env:DSHPROXY_AGY_DISCLOSURE,'DSHProxy: Antigravity CLI setup','OKCancel','Question','Button2'); if ($answer -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::WriteLine('allow') }"];
+        args=['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',"$ErrorActionPreference='Stop'; Microsoft.PowerShell.Utility\\Add-Type -AssemblyName System.Windows.Forms; $answer=[System.Windows.Forms.MessageBox]::Show($env:DSHPROXY_AGY_DISCLOSURE,'DSHProxy: Antigravity CLI setup','OKCancel','Question','Button2'); if ($answer -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::WriteLine('allow') }"];
       }else{
         cmd='/usr/bin/osascript';opts.cwd='/';opts.env.PATH='/usr/bin:/bin';
-        args=['-e','set msg to system attribute "DSHPROXY_AGY_DISCLOSURE"','-e','activate','-e','set answer to display dialog msg with title "DSHProxy: Antigravity CLI setup" buttons {"Cancel", "Allow"} default button "Cancel" cancel button "Cancel" giving up after 85','-e','if (not (gave up of answer)) and (button returned of answer is "Allow") then return "allow"'];
+        args=['-e','set msg to system attribute "DSHPROXY_AGY_DISCLOSURE"','-e','activate','-e','set answer to display dialog msg with title "DSHProxy: Antigravity CLI setup" buttons {"Cancel", "Allow"} default button "Cancel" cancel button "Cancel"','-e','if button returned of answer is "Allow" then return "allow"'];
       }
       signal?.throwIfAborted();
       const {stdout}=await exec(cmd,args,opts);
       return !signal?.aborted && ['allow\n','allow\r\n'].includes(stdout);
     } catch(e) {if(e?.code==='SETUP_UNSAFE_EXECUTABLE')throw e;return false;}
   }
-  return { installerInfo, install, signIn, confirmSetup };
+  return { installerInfo, preflight, install, signIn, confirmSetup };
 }
 module.exports = { ...createPlatform(), createPlatform };

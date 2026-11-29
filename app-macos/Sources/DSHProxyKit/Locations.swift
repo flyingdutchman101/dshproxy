@@ -26,9 +26,12 @@ public struct Locations: Equatable {
     /// checkout: env DSHPROXY_CHECKOUT, else `recordedCheckout` (written into the app's Info.plist by build.sh);
     /// the first of them that holds bin/dshproxy.js. node: each PATH entry, then `nodeFolders`; the first
     /// executable file named `node`. home: DSHPROXY_HOME, else `homeDirectory`/.dshproxy.
-    public static func find(environment: [String: String], recordedCheckout: String?, nodeFolders: [String] = defaultNodeFolders, homeDirectory: URL) throws -> Locations {
+    public static func find(environment: [String: String], recordedCheckout: String?, bundledRuntime: URL? = nil, nodeFolders: [String] = defaultNodeFolders, homeDirectory: URL) throws -> Locations {
         let files = FileManager.default
-        let candidates = [environment["DSHPROXY_CHECKOUT"], recordedCheckout].compactMap { $0 }.filter { !$0.isEmpty }
+        if let runtime = bundledRuntime, !isFile(runtime.appendingPathComponent("bin/dshproxy.js").path) {
+            throw KitError("The bundled DSHProxy runtime is missing. Replace the app with a fresh release kit.")
+        }
+        let candidates = (bundledRuntime.map { [$0.path] } ?? [environment["DSHPROXY_CHECKOUT"], recordedCheckout]).compactMap { $0 }.filter { !$0.isEmpty }
         guard let checkout = candidates.first(where: { isFile(URL(fileURLWithPath: $0).appendingPathComponent("bin/dshproxy.js").path) }) else {
             throw KitError("DSHProxy.app does not know where the DSHProxy folder is. Build it again with app-macos/build.sh in that folder.")
         }
