@@ -109,13 +109,20 @@ function isCurrent(id) {
   return !OLD.some((pattern) => pattern.test(id));
 }
 
+// A hand-written model whose account has stopped serving it (catalog.js
+// `retired`). It is hidden like an older generation and can still be switched on.
+function isRetired(model, now = Date.now()) {
+  const day = Date.parse(model?.retired || "");
+  return Number.isFinite(day) && day <= now;
+}
+
 // The hand-written entries, keyed by the ID the backend uses.
 const HANDWRITTEN = new Map(SUBSCRIPTION_MODELS.map((model) => [`${model.account}:${model.upstream || model.id}`, model]));
 
 // Every model the signed-in accounts can serve, with whether it is offered and
 // why. `extra` are IDs the user switched on although hidden by default;
 // `hidden` are IDs the user switched off.
-function listModels({ catalog, served, accounts, extra = [], hidden = [] }) {
+function listModels({ catalog, served, accounts, extra = [], hidden = [], now = Date.now() }) {
   const on = new Set(extra);
   const off = new Set(hidden);
   const listed = new Map();
@@ -125,10 +132,12 @@ function listModels({ catalog, served, accounts, extra = [], hidden = [] }) {
     const entry = catalog.get(`${account}:${upstreamId}`);
     const id = hand ? hand.id : upstreamId;
     if (listed.has(id)) return;
-    const byDefault = Boolean(hand) || Boolean(entry && entry.chat && isCurrent(upstreamId));
+    const retired = Boolean(hand) && isRetired(hand, now);
+    const byDefault = hand ? !retired : Boolean(entry && entry.chat && isCurrent(upstreamId));
     let reason;
     if (off.has(id)) reason = "switched off";
     else if (on.has(id) && !byDefault) reason = "switched on";
+    else if (retired) reason = "retired";
     else if (hand) reason = "known";
     else if (!entry) reason = "not in the catalog";
     else if (!entry.chat) reason = "not a chat model";
@@ -170,7 +179,7 @@ function listModels({ catalog, served, accounts, extra = [], hidden = [] }) {
 
 // The models to offer, in the shape catalog.js uses.
 function buildModels(options) {
-  return listModels(options).filter((model) => model.offered).map(({ offered, reason, ...model }) => model);
+  return listModels(options).filter((model) => model.offered).map(({ offered, reason, retired, ...model }) => model);
 }
 
 // "claude-fable-5-2" -> { family: "claude-fable", version: [5, 2] }.
@@ -226,4 +235,4 @@ async function fetchCatalog({ fetchImpl = fetch, timeoutMs = 20000 } = {}) {
   throw new Error(`The model catalog could not be downloaded: ${lastError?.message || "unknown error"}`);
 }
 
-module.exports = { CATALOG_URLS, parseCatalog, listModels, buildModels, suggestions, isCurrent, fetchCatalog, routeFor };
+module.exports = { CATALOG_URLS, parseCatalog, listModels, buildModels, suggestions, isCurrent, isRetired, fetchCatalog, routeFor };

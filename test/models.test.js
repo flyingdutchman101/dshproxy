@@ -188,3 +188,37 @@ test("a model already on the lane, or an older one, is not suggested", () => {
   assert.deepEqual(suggestions({ main: ["claude-fable-5-3", "claude-fable-5-2"] }, models), []);
   assert.deepEqual(suggestions({ main: ["claude-opus-5-5"] }, models), []);
 });
+
+// Antigravity stopped serving Gemini 4 Argon and 3.8 Flash on 30 Nov 2026.
+// Until then they are offered; from then on they are hidden (a lane passes
+// over them), can still be switched on, and still resolve for old ladders.
+test("a hand-written model is hidden from the day its account stops serving it", () => {
+  const { listModels, isRetired } = require("../src/models");
+  const { findModel } = require("../src/catalog");
+  const served = [...SERVED, { id: "gemini-4-argon-high", owned_by: "antigravity" }];
+  const options = { catalog: parseCatalog(CATALOG), served, accounts: new Set(["antigravity"]), extra: [] };
+  const before = Date.parse("2026-11-29T23:59:00Z");
+  const after = Date.parse("2026-11-30T00:00:00Z");
+  const retiredIds = ["gemini-4-argon-high", "gemini-3.8-flash-high", "gemini-3.8-flash-tiered", "gemini-3-flash"];
+
+  const early = ids(buildModels({ ...options, now: before }));
+  for (const id of retiredIds) assert.ok(early.includes(id), `${id} is still offered before the day`);
+
+  const late = buildModels({ ...options, now: after });
+  for (const id of retiredIds) assert.equal(ids(late).includes(id), false, `${id} is offered after the day`);
+  assert.ok(ids(late).includes("gemini-4-neon-xhigh"), "Neon replaces them");
+  assert.equal(late.some((model) => "retired" in model), false, "offered models carry no retirement field");
+
+  const byId = Object.fromEntries(listModels({ ...options, now: after }).map((item) => [item.id, item]));
+  assert.deepEqual([byId["gemini-4-argon-high"].offered, byId["gemini-4-argon-high"].reason], [false, "retired"]);
+  assert.deepEqual([byId["gemini-4-carbon-high"].offered, byId["gemini-4-carbon-high"].reason], [true, "known"]);
+
+  const chosen = listModels({ ...options, extra: ["gemini-4-argon-high"], now: after }).find((item) => item.id === "gemini-4-argon-high");
+  assert.deepEqual([chosen.offered, chosen.reason], [true, "switched on"]);
+  const off = listModels({ ...options, hidden: ["gemini-4-argon-high"], now: after }).find((item) => item.id === "gemini-4-argon-high");
+  assert.deepEqual([off.offered, off.reason], [false, "switched off"]);
+
+  for (const id of retiredIds) assert.ok(findModel(id), `${id} still resolves`);
+  assert.equal(isRetired({ id: "x" }, after), false);
+  assert.equal(isRetired({ retired: "not a date" }, after), false);
+});

@@ -748,6 +748,8 @@ await check("Mapping: status --json -> API keys, lanes, routing, models, suggest
     var odd = byID["gemini-3-flash"]!
     odd.reason = "not in the catalog"
     try expectEqual(odd.statusText, "Hidden: no details known", "not in the catalog")
+    odd.reason = "retired"
+    try expectEqual(odd.statusText, "Hidden: no longer served", "retired")
     odd.reason = "switched on"
     try expectEqual(odd.statusText, "Offered (you switched it on)", "switched on")
     try expectEqual(byID["claude-opus-5-6"]!.highlighted, true, "new and offered is highlighted")

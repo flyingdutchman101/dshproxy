@@ -317,6 +317,7 @@ extension ChatModel {
         case "switched on": return "Offered (you switched it on)"
         case "switched off": return "Off (you switched it off)"
         case "older generation": return "Hidden: older generation"
+        case "retired": return "Hidden: no longer served"
         case "not a chat model": return "Hidden: not a chat model"
         case "not in the catalog": return "Hidden: no details known"
         default: return reason

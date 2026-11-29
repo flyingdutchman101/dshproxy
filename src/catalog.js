@@ -33,18 +33,22 @@ const SUBSCRIPTION_MODELS = [
   subscription("claude-haiku-5-5", "Haiku 5.5", "claude", "claude"),
   // Google rejects anything over 1,048,576 tokens and counts tokens differently
   // from the harness, so 900k leaves headroom for compaction.
-  subscription("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"] }),
-  subscription("gemini-4-argon-high", "Gemini 4 Argon (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"] }),
+  // `retired` is the day the account stops serving the model
+  // (antigravity.google/docs/models, read 29 Nov). From then on it is no longer
+  // offered by default; it stays listed so older and edited ladders still read.
+  subscription("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"], retired: "2026-11-30" }),
+  subscription("gemini-4-argon-high", "Gemini 4 Argon (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"], retired: "2026-11-30" }),
   subscription("gemini-4-carbon-high", "Gemini 4 Carbon (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"] }),
   // Antigravity's default model since 18 Nov. Antigravity serves it with "up to
   // 512K tokens" of context (antigravity.google/docs/models, read 29 Nov), so
   // 460k leaves the same headroom as the other Gemini models.
   subscription("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", "antigravity", "compat", { contextWindow: 460000, maxTokens: 65536, efforts: ["high", "xhigh"] }),
   subscription("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high", "xhigh"] }),
-  subscription("gemini-3.8-flash-tiered", "Gemini 3.8 Flash (Tiered)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["low", "medium", "high"] }),
+  subscription("gemini-3.8-flash-tiered", "Gemini 3.8 Flash (Tiered)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["low", "medium", "high"], retired: "2026-11-30" }),
   subscription("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65535, efforts: ["minimal", "low", "medium", "high"] }),
   subscription("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65535, efforts: ["minimal", "low", "medium", "high"] }),
-  subscription("gemini-3-flash", "Gemini 3 Flash", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["minimal", "low", "medium", "high"] }),
+  // Preview only (ai.google.dev/gemini-api/docs/models); 3.5 Flash Lite replaces it.
+  subscription("gemini-3-flash", "Gemini 3 Flash", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["minimal", "low", "medium", "high"], retired: "2026-11-30" }),
   // Claude served by a Google AI Pro/Ultra subscription. `upstream` is the ID
   // Antigravity expects; the gateway rewrites the request to it.
   subscription("ag-c55o-high", "Claude Opus 5.5 (High) via Google", "antigravity", "compat", { upstream: "claude-opus-5-5-high", efforts: ["high"] }),

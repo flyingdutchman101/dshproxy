@@ -107,7 +107,7 @@ public struct ChatModel: Equatable, Identifiable {
     public var efforts: [String]
     public var isNew: Bool
     public var offered: Bool
-    /// new, known, switched on, switched off, older generation, not a chat model, not in the catalog.
+    /// new, known, switched on, switched off, retired, older generation, not a chat model, not in the catalog.
     public var reason: String
 }
 

@@ -3083,6 +3083,7 @@ namespace DSHProxy
                     case "switched on": label = "Offered (you switched it on)"; break;
                     case "switched off": label = "Off (you switched it off)"; break;
                     case "older generation": label = "Hidden: older generation"; break;
+                    case "retired": label = "Hidden: no longer served"; break;
                     case "not a chat model": label = "Hidden: not a chat model"; break;
                     case "not in the catalog": label = "Hidden: no details known"; break;
                     default: label = reason; break;
