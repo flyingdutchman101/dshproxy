@@ -8,7 +8,8 @@ const transports = new WeakMap()
 const keys = ['provider','id','domain','billing']
 const eligible = (actual, grant) => keys.every(k => actual[k] === grant?.[k])
 const refuse = () => { throw new Error('Auto exact route unavailable') }
-const models = new Set(['gpt-6.2-astra','gpt-6.1-terra','gpt-6-luna'])
+// The OpenAI models the ladders in auto-routing.cjs name; a model no ladder can choose is not bound.
+const models = new Set(['gpt-6.2-astra','gpt-6.2-sol','gpt-6-luna'])
 const endpoint = 'https://api.openai.com/v1/chat/completions'
 
 /** Trusted operator supplies the audited organization/project and the SHA-256 of

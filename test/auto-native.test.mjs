@@ -33,3 +33,15 @@ test('remount cannot reset native budget and original turn can cancel transport'
 test('exact deployment pin plus session policy and spend grant opens only the dedicated project',async()=>{
  const {native,binding,token,calls}=fixture(); assert.deepEqual(native.snapshot(token).allowed,[binding.route]);const res=await native.openExact({turn:token,route:binding.route,role:'lead',scope:null,child:false,signal:new AbortController().signal});const frames=await Array.fromAsync(res.events);assert.equal(frames.at(-1).reason.kind,'stop');assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.openai.com/v1/chat/completions');assert.equal(calls[0].req.redirect,'error');assert.equal(calls[0].req.headers['OpenAI-Project'],'proj_example');assert.deepEqual(JSON.parse(calls[0].req.body).messages,[{role:'user',content:'canonical'}]);
 })
+// P0 A3.5: the ladders are read through the public chooser, with an inventory that has whatever is asked for.
+test('the native transport binds exactly the OpenAI models an Auto ladder can choose',async()=>{
+ const {default:routing}=await import('../integrations/dsh-video/lib/auto-routing.cjs'), {createRequire}=await import('node:module')
+ const ladder=new Set(); class Any extends Map{get(model){ladder.add(model);return {family:'any',domain:model,billing:'subscription'}}}
+ for(const role of ['lead','architect','builder','scout','bulk','reviewer']) assert.ok(routing.chooseAutoRoutes(role,{available:new Any()}).length>0,role)
+ const openai=createRequire(import.meta.url)('../src/catalog.js').SUBSCRIPTION_MODELS.filter(m=>m.api==='openai').map(m=>m.id)
+ assert.deepEqual([...ladder].filter(m=>m.startsWith('gpt-')&&!openai.includes(m)),[],'a ladder names an OpenAI model the catalog does not have')
+ const binds=model=>{try{return bindOpenAIProject({id:model,organization:'org-example',project:'proj_example',credentialSha256:digest,readCredential:()=>credential}).route.id===model}catch(error){assert.match(error.message,/Auto exact route unavailable/);return false}}
+ // Of every OpenAI model of the catalog and every model of a ladder: bound when it is both, refused otherwise.
+ const chosen=openai.filter(m=>ladder.has(m)).sort(); assert.ok(chosen.length>0&&chosen.length<openai.length)
+ assert.deepEqual([...new Set([...openai,...ladder])].filter(binds).sort(),chosen)
+})

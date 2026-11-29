@@ -389,3 +389,27 @@ test('the routing CLI never loads the Krea helper modules', () => {
   assert.equal(loaded.status, 0, loaded.stderr);
   assert.deepEqual(JSON.parse(loaded.stdout), []);
 });
+
+// P0 A3.3: a model's own listing must not depend on its having a Krea route.
+test('video quote MODEL answers for every catalog model, also one that has no Krea route', async (t) => {
+  const catalog = require('../src/video/catalog');
+  const home = keyHome(t);
+  for (const model of catalog.models) {
+    const shown = cli(home, ['quote', model]);
+    assert.equal(shown.status, 0, `${model}: ${shown.stderr}`);
+    const q = JSON.parse(shown.stdout);
+    assert.equal(q.model, model);
+    // The clip of the Krea route is stated exactly when the model has that route.
+    assert.equal(Object.hasOwn(q, 'workspace'), catalog.routesFor(model).includes('krea'), model);
+  }
+  const kling = await run('quote', 'kling-v3-standard');
+  assert.deepEqual(kling, {...await run('quote', 'kling-v3-standard', 'yotta')});
+  assert.deepEqual([kling.route, kling.resolution, kling.currency, kling.amount, kling.budgetFlag], ['yotta', 'standard', 'USD', 0.357, '--max-usd']);
+  // What cannot be answered stays one sentence: no Krea handoff for it, no unknown model.
+  for (const args of [['krea', 'kling-v3-standard'], ['quote', 'kling-v3-standard', 'krea', '--prompt', 'Rain'], ['quote', 'no-such-model']]) {
+    const refused = cli(home, args);
+    assert.equal(refused.status, 1, args.join(' '));
+    assert.equal(refused.stdout, '');
+    assert.match(refused.stderr, /^DSHProxy: [^\n]+\n$/, args.join(' '));
+  }
+});

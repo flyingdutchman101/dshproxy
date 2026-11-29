@@ -69,3 +69,57 @@ for (const phase of ['startup', 'child-provider', 'delayed-provider']) test(`abo
  assert.match(answer,/already used/);
  assert.equal(calls,phase==='delayed-provider'?1:0);
 });
+
+// P0 A3.2 (docs/work/0025-p0-reliability). One quote and its confirming request, on a fresh data folder.
+async function quotedVoice(options,text='Hello'){
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'voice-p0-'));await voice.set(home,model,true);
+ const made={home,calls:[],answer:undefined,messages:[{role:'user',content:`speak Voice123 ${text}`}]};
+ made.create=(more={})=>voice.create({home,exposed:()=>false,generate:async input=>{made.calls.push(input);return Buffer.from('ID3paid');},...options,...more});
+ made.ask=(picker=made.create(),messages=made.messages)=>picker.answer({model,messages},s=>{made.answer=s;});
+ made.mp3=()=>fs.readdirSync(path.join(home,'voice-picker')).filter(n=>n.endsWith('.mp3'));
+ await made.ask();made.quote=made.answer;if(/\nQuote Q-/.test(made.quote))made.messages.push({role:'assistant',content:made.quote},{role:'user',content:'yes'});
+ return made;
+}
+const later=value=>()=>new Promise(resolve=>setTimeout(()=>resolve(value),5));
+
+test('an exposure answer that arrives later is waited for before anything is quoted or spent',async()=>{
+ const v=await quotedVoice({exposed:later(false)});
+ assert.match(v.quote,/Voice ID: Voice123\n[\s\S]*\nQuote Q-/);
+ // Exposed, undecided or unanswerable: nothing is spent, and the quote stays unused.
+ for(const exposed of [later(true),later(undefined),later('false'),()=>Promise.reject(Error('fixture'))]){
+  await v.ask(v.create({exposed}));assert.equal(v.calls.length,0);assert.doesNotMatch(v.answer,/Download MP3/);assert.deepEqual(v.mp3(),[]);
+ }
+ await v.ask(v.create({exposed:later(false)}));assert.match(v.answer,/Download MP3/);assert.equal(v.calls.length,1);
+ // An entry switched off while the exposure answer was on its way is not run.
+ const off=await quotedVoice({exposed:()=>new Promise(resolve=>setTimeout(()=>resolve(false),5))});
+ const pending=off.ask();await voice.set(off.home,model,false);await pending;
+ assert.equal(off.calls.length,0);
+});
+
+for(const change of ['switched off','exposed to automation']) test(`audio that was paid for is kept when the entry is ${change} while it is generated`,async()=>{
+ let exposed=false,home;
+ const v=await quotedVoice({exposed:()=>exposed,generate:async input=>{v.calls.push(input);if(change==='switched off')await voice.set(home,model,false);else exposed=true;return Buffer.from('ID3paid');}});
+ home=v.home;await v.ask();
+ assert.equal(v.calls.length,1);
+ assert.match(v.answer,/Download MP3/);
+ assert.equal(v.mp3().length,1);
+ assert.equal(fs.readFileSync(new URL(v.answer.match(/<(.*?)>/)[1]),'utf8'),'ID3paid');
+ // The change still stops every later request, and the quote stays used.
+ await v.ask();assert.equal(v.calls.length,1);assert.doesNotMatch(v.answer,/Download MP3/);
+});
+
+test('the quote as it was written is accepted and speaks the text it shows; any other text is refused',async()=>{
+ // Text that the quote's normal form changes: a decomposed letter, a tab, runs of spaces, a line break.
+ const typed='Cafe\u0301  au\tlait,\nplease';
+ const v=await quotedVoice({},typed);
+ const shown=JSON.parse(/\nText: (.+)\n/.exec(v.quote)[1]);
+ assert.equal(shown,typed.normalize('NFC'));
+ const reply=content=>[v.messages[0],{role:'assistant',content},{role:'user',content:'yes'}];
+ for(const other of [v.quote+' ',v.quote+'\n',' '+v.quote,v.quote.replace(/\n/g,'\r\n'),v.quote.normalize('NFD'),v.quote.replace('au','eau'),v.quote.replace('Voice123','Voice124')]){
+  assert.notEqual(other,v.quote);await v.ask(v.create(),reply(other));assert.equal(v.calls.length,0,JSON.stringify(other.slice(0,80)));assert.doesNotMatch(v.answer,/Download MP3/);
+ }
+ // As text blocks, the way a client can send an assistant turn back, it is the same text.
+ await v.ask(v.create(),reply([{type:'text',text:v.quote.slice(0,20)},{type:'text',text:v.quote.slice(20)}]));
+ assert.match(v.answer,/Download MP3/);
+ assert.deepEqual(v.calls.map(input=>[input.voiceId,input.text]),[['Voice123',shown]]);
+});

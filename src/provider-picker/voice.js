@@ -82,8 +82,9 @@ function prune(folder,time){
  return count;
 }
 function create({home,exposed=()=>true,generate=run,now=Date.now}){return {async answer(body,write,options={}){try{
- const r=classify(body),folder=dir(home);const allowed=()=>entries(home).some(m=>m.id===body.model)&&exposed()===false&&!options.signal?.aborted;
- if(!allowed())return write('Voice picker disabled, cancelled, or exposed to automation. No request sent.');
+ // exposed() may answer later (the video picker awaits it too): its answer is waited for, and anything but false refuses.
+ const r=classify(body),folder=dir(home);const allowed=async()=>entries(home).some(m=>m.id===body.model)&&(await exposed())===false&&!options.signal?.aborted;
+ if(!await allowed())return write('Voice picker disabled, cancelled, or exposed to automation. No request sent.');
  if((r.kind==='confirm'||r.kind==='refusal') && r.turn){
  const file=path.join(folder,r.turn.quoteId+'.json');let saved;try{saved=JSON.parse(fs.readFileSync(file,'utf8'));}catch{return write('No matching voice request.');}
  const assistant=body.messages.findLast(m=>m.role==='assistant');const exact=typeof assistant?.content==='string'?assistant.content:assistant?.content?.map(b=>b.text).join('');
@@ -94,7 +95,7 @@ function create({home,exposed=()=>true,generate=run,now=Date.now}){return {async
  require('../voice/picker').createVoicePicker({enabledIds:[entryId]}).prepare(input);
  try{fs.writeFileSync(path.join(folder,r.turn.quoteId+'.claimed'),'claimed',{flag:'wx',mode:0o600});}catch{return write('Request already used. No retry made.');}
  if(r.kind==='refusal')return write('Cancelled. No request sent.');
- if(!allowed())return write('Voice request cancelled.');
+ if(!await allowed())return write('Voice request cancelled.');
  const output=path.join(folder,crypto.randomUUID()+'.mp3');const fd=fs.openSync(output,'wx',0o600);
  try{
     // Windows ignores POSIX create modes. Protect the empty file before spending.
@@ -109,7 +110,9 @@ function create({home,exposed=()=>true,generate=run,now=Date.now}){return {async
       execFileSync(path.join(system,'WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command',script],
         {env:{SystemRoot:process.env.SystemRoot,DSHPROXY_RESERVED_OUTPUT:output},windowsHide:true,timeout:15000});
     }
-    const bytes=await generate(input,home,{signal:options.signal});if(!allowed())throw Error();if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>50*1024*1024)throw Error();fs.writeFileSync(fd,bytes);}catch(error){fs.closeSync(fd);fs.unlinkSync(output);throw error;}fs.closeSync(fd);
+    // Whether the entry may run was decided before the spend. Only a cancelled request leaves no audio behind:
+    // audio that was paid for is not thrown away because the entry was switched off or exposed meanwhile.
+    const bytes=await generate(input,home,{signal:options.signal});if(options.signal?.aborted)throw Error();if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>50*1024*1024)throw Error();fs.writeFileSync(fd,bytes);}catch(error){fs.closeSync(fd);fs.unlinkSync(output);throw error;}fs.closeSync(fd);
  return write(`[Download MP3](<${pathToFileURL(output).href}>)\nSaved locally: ${output}`);
  }
  if(r.kind!=='prompt'||r.unfit||promptProblem(r.prompt))return write('Type speak VOICE_ID TEXT yourself. Automation is not supported.');

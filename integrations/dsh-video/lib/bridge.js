@@ -5,11 +5,13 @@ import { spawn } from 'node:child_process'
 
 const MAX_BYTES = 65_536
 // The complete set of codes the runner may answer with; anything else is
-// FAILED, or UNCERTAIN for a request that may have spent.
+// FAILED, or UNCERTAIN for a request that may have spent. FOREPLAY_DISABLED is
+// the runner's refusal of a Foreplay call before its command is started, so
+// nothing was sent: without it here that refusal would read as UNCERTAIN.
 export const CODES = new Set([
   'BAD_REQUEST', 'RUNTIME', 'ROOT_INVALID', 'SETTINGS_UNAVAILABLE', 'NOT_OFFERED',
   'SIGN_IN_REQUIRED', 'WORKSPACE_REFUSED', 'WORKSPACE_UNVERIFIED', 'FAILED',
-  'SUBMIT_UNCERTAIN', 'STATUS_UNVERIFIED',
+  'SUBMIT_UNCERTAIN', 'STATUS_UNVERIFIED', 'FOREPLAY_DISABLED',
 ])
 
 export class BridgeError extends Error {

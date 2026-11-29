@@ -56,7 +56,8 @@ function create({ home, exposed = () => true, context = {} }) {
       try {
         cleanup();
         if (options.signal?.aborted) return write('Request cancelled. No request sent.');
-        if (!settings.enabled(home) || exposed() !== false || body?.model !== settings.ID) {
+        // exposed() may answer later (the video picker awaits it too); anything but false refuses.
+        if (!settings.enabled(home) || (await exposed()) !== false || body?.model !== settings.ID) {
           return write('Foreplay picker is disabled or exposed to automation. No request sent.');
         }
         const request = classify.classify(body);

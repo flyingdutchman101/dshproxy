@@ -52,15 +52,22 @@ function unverified() {
   return new Error(MESSAGES.WORKSPACE_UNVERIFIED)
 }
 
+// The form of a resolution's name in DSHProxy's catalog, the one its command
+// line takes for --resolution: "720p", "4K", or a fixed tier's "standard".
+const CATALOG_NAME = /^[A-Za-z0-9]{1,16}$/
+
 // Each field is checked and copied by name. A missing or malformed amount is a
 // refusal, never a zero; fields this file does not name are left behind.
 // The clip a quote is for, or null when any part of it is missing or malformed.
-function clipPreset(data) {
+// `named` is for an API route's estimate, whose resolution is the catalog's
+// name for it; a Krea preflight states a pixel resolution or the fixed tier.
+function clipPreset(data, named = false) {
   if (!record(data)) return null
   const preset = { durationSeconds: data.durationSeconds, aspectRatio: data.aspectRatio, resolution: data.resolution, input: 'text' }
   return Number.isInteger(preset.durationSeconds) && preset.durationSeconds >= 1 && preset.durationSeconds <= 600
     && typeof preset.aspectRatio === 'string' && /^\d{1,2}:\d{1,2}$/.test(preset.aspectRatio)
-    && typeof preset.resolution === 'string' && (/^\d{3,4}p$/.test(preset.resolution) || preset.resolution === 'fixed tier (resolution unspecified)') ? preset : null
+    && typeof preset.resolution === 'string' && (/^\d{3,4}p$/.test(preset.resolution) || preset.resolution === 'fixed tier (resolution unspecified)'
+      || (named && CATALOG_NAME.test(preset.resolution))) ? preset : null
 }
 
 function estimate(data, model, route) {
@@ -68,7 +75,7 @@ function estimate(data, model, route) {
     throw new Error('ElevenLabs has no verified pre-generation estimate for this model. Check the credit quote in ElevenLabs Flows. No prompt was sent and nothing was charged.')
   }
   const unit = UNITS[data.currency]
-  const preset = clipPreset(data)
+  const preset = clipPreset(data, true)
   if (data.model !== model || data.route !== route || !unit || preset === null
       || !amount(data.amount, 'positive') || !amount(data.estimatedUsd, 'positive')
       || !['published', 'effective'].includes(data.priceBasis)

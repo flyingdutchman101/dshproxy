@@ -72,7 +72,15 @@ function offeredNow(home) {
   const result = byId(settings.pickerEntriesNow(home));
   const provider = require('../../provider-picker/settings');
   if (provider.enabled(home)) result.set(provider.ID, { ...provider.entry });
-  for (const item of require('../../provider-picker/voice').entries(home)) {
+  // A voice file that cannot be read offers no voice entry. It must not take
+  // the video entries with it: they come from another file.
+  let voices = [];
+  try {
+    voices = require('../../provider-picker/voice').entries(home);
+  } catch {
+    voices = [];
+  }
+  for (const item of voices) {
     result.set(item.id, { ...item, label: `${item.name} - Text to speech - ElevenLabs` });
   }
   return result;

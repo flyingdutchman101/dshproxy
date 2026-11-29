@@ -1,3 +1,4 @@
+import { BridgeError } from './bridge.js'
 // Each invocation requires a fresh answer from Harness's human approval service.
 export function createForeplayTools(call, {questions=()=>undefined, allowed=()=>true}={}) {
  let busy=false
@@ -25,7 +26,11 @@ export function createForeplayTools(call, {questions=()=>undefined, allowed=()=>
     if(!allowed()) throw new Error('Foreplay any-chat tools disabled')
     if(exec.signal?.aborted) throw new Error('Cancelled before sending')
     try { return await call({op:`foreplay_${op}`,...(op==='search'?{query}:{})},exec.signal,{commit:true}) }
-    catch { return {outcome:'unknown',note:'Credits may have been consumed. No retry was made. Do not automatically retry.'} }
+    catch(error) {
+     // The runner found the tools switched off before it started the command: nothing was sent, so this is the refusal, not an unknown outcome.
+     if(error instanceof BridgeError && error.code==='FOREPLAY_DISABLED') throw new Error('Foreplay any-chat tools disabled')
+     return {outcome:'unknown',note:'Credits may have been consumed. No retry was made. Do not automatically retry.'}
+    }
    } finally {busy=false}
   }
  }))

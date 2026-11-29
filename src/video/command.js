@@ -1,4 +1,4 @@
-const { quote, models, workspaceClip } = require('./catalog');
+const { quote, models, routesFor, workspaceClip } = require('./catalog');
 
 const help = `dshproxy video list
   video settings                         List enabled models and billing routes
@@ -72,7 +72,6 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
   if (action === 'list' && args.length === 1) return emit(models);
   if (action === 'settings') {
     const settings = require('./settings');
-    const {routesFor} = require('./catalog');
     const home = env.DSHPROXY_HOME || undefined;
     let current;
     if (args.length === 1) current = await settings.read(home);
@@ -129,6 +128,8 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
     if (route !== undefined) return emit({...q, ...billing, estimatedUsd});
     // The listing of a model also states the clip its Krea route runs when no
     // resolution is named: a resolution, or the name of a fixed tier, which has none.
+    // A model without a Krea route (Kling v3 Standard) is listed by its estimate alone.
+    if (!routesFor(model).includes('krea')) return emit({...q, ...billing, estimatedUsd});
     const clip = workspaceClip(model);
     const {aspectRatio} = q;
     return emit({...q, ...billing, estimatedUsd,

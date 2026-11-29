@@ -58,6 +58,10 @@ const FIRST_CHECK_MS = 5000;
 const NEXT_CHECK_MS = 15000;
 const DOT_MS = 10000;
 const MAX_QUOTES_IN_TEN_MINUTES = 20;
+// As long as the child and the transport pass a link on (child.js,
+// transport.js). A signed link is long: a shorter limit here would withhold
+// the link of a clip that was paid for.
+const MAX_LINK_LENGTH = 8192;
 const FAILED = new Set(['failed', 'cancelled', 'canceled']);
 const NOT_BOUGHT = new Set(['not-sent', 'rehearsal', 'declined']);
 const STATUS = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -178,7 +182,7 @@ function ago(ms) {
 function link(links) {
   if (!Array.isArray(links) || links.length !== 1) return null;
   const [value] = links;
-  if (typeof value !== 'string' || value.length > 2048 || /[\s\\()<>[\]`"']/.test(value)) return null;
+  if (typeof value !== 'string' || value.length > MAX_LINK_LENGTH || /[\s\\()<>[\]`"']/.test(value)) return null;
   try {
     const url = new URL(value);
     return url.protocol === 'https:' && !url.username && !url.password && !/[\s\\()<>[\]`"']/.test(url.href) ? url.href : null;
