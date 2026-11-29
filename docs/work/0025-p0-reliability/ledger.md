@@ -7,13 +7,13 @@
 | S2 verify | done | lead reran: 12 new tests red on base sources, focus 165/165 green, `check.js` 211 files OK; [reports/S2.md](reports/S2.md) |
 | S3 verify | done | lead reran: 15 new tests red on base sources; 312 pass, 0 fail on the fix; `check.js` OK; diff read line by line; [reports/S3.md](reports/S3.md) |
 | S4 verify | done | lead reran: 13 new tests red on base sources; 159 pass, 0 fail; [reports/S4.md](reports/S4.md) |
-| S5 verify (local: tests skipped off Windows) | done locally, **Windows unobserved** | lead reran: lane-name test red on base sources, green after; 69 pass, 0 fail, 6 Windows-only skipped; KitChecks 49/49 and app build by the implementer; [reports/S5.md](reports/S5.md) lists what Windows CI must show |
+| S5 verify | done; Windows red and green observed in CI (last row) | lead reran: lane-name test red on base sources, green after; 69 pass, 0 fail, 6 Windows-only skipped; KitChecks 49/49 and app build by the implementer; [reports/S5.md](reports/S5.md) lists what Windows CI must show |
 | Integration: check.js, node --test, KitChecks | done (after FIX2, on `26c6067`) | `check.js` 215 files OK; `node --test` twice: 1448 tests, 1433 pass, 0 fail, 15 skipped (11 platform skips from before, 4 new Windows-only); KitChecks 49 passed, 0 failed |
 | Independent review (branch) | done; findings fixed in FIX2 (lead reran: 13 new tests red on the previous sources, 175 pass, 0 fail after; [reports/FIX2.md](reports/FIX2.md)) | (a) cross-family, diff only: `gemini-4-carbon-high` through the gateway's reviewer lane, [reports/review-cross-family.txt](reports/review-cross-family.txt); (b) fresh-context **self-review** that ran code: no blocker, 1 major (a Windows timing bound), 8 minor. Accepted findings are in [briefs/FIX2.md](briefs/FIX2.md) |
 | Independent review (S3, money) | done (self-review) | fresh-context **self-review** (same model family; the reviewer lane tool has no route in this session): no blocker, no major, 3 minor; F1 and F2 sent to a fix implementer ([briefs/S3-fix1.md](briefs/S3-fix1.md)); fix accepted: 7 new tests red on `59dabe7`, 45/45 green, 30 loops without a flake ([reports/S3-fix1.md](reports/S3-fix1.md)) |
-| Push approval, then CI on Windows and macOS | open |  |
+| Push approval, then CI on Windows and macOS | done on `953137d`; rerun on the commit that records this | user approved push, PR and merge when all 7 checks are green (29 Nov, 23:02). PR #8, run 46315488062: all 7 jobs green. Windows: 1448 tests, 1401 pass, 0 fail, 47 skipped (macOS-only); the six Windows host tests ran and passed. **Red on Windows observed** in throwaway PR #9 (run 46316202186, new tests on the C# and Swift sources of `8692246`): exactly five fail — Cli argv (`C:\\Program Files\\DSHProxy\\` and `next` arrive merged), guardian `0 !== 23`, client `0 !== 7`, a 32-character lane name accepted, the lane-name rule. The proxy test passes on base: A5.2 is not a defect. |
 
-Next step: the user decides about pushing `p0-reliability`. Windows CI is the first place S5's C# and every Windows-only test run.
+Next step: when CI is green on the branch head, fast-forward `main` to it (no merge commit: the repository requires linear history and a squash would carry a private address), then check CI on `main`. The installed app is not updated by this work.
 
 ## Slices
 
