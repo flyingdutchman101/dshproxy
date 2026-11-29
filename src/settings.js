@@ -83,14 +83,20 @@ function intIn(value, min, max, fallback) {
   return Number.isInteger(number) && number >= min && number <= max ? number : fallback;
 }
 
+// What a lane may be called and how many models its ladder holds. A lane with
+// another name is dropped and a longer ladder is cut, so whoever saves a lane
+// for a user (the gateway's lanes/set) checks these first and refuses instead.
+const LANE_NAME = /^[a-z][a-z0-9-]{0,30}$/;
+const MAX_LANE_RUNGS = 8;
+
 function sanitizeLanes(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return Object.fromEntries(Object.entries(DEFAULT_LANES).map(([name, ladder]) => [name, [...ladder]]));
   }
   const lanes = {};
   for (const [name, ladder] of Object.entries(value)) {
-    if (!/^[a-z][a-z0-9-]{0,30}$/.test(name) || !Array.isArray(ladder)) continue;
-    const rungs = [...new Set(ladder.map((item) => String(item).trim()).filter(Boolean))].slice(0, 8);
+    if (!LANE_NAME.test(name) || !Array.isArray(ladder)) continue;
+    const rungs = [...new Set(ladder.map((item) => String(item).trim()).filter(Boolean))].slice(0, MAX_LANE_RUNGS);
     if (rungs.length) lanes[name] = rungs;
   }
   return lanes;
@@ -207,4 +213,4 @@ function origin(settings) {
   return `http://${host}:${settings.port}`;
 }
 
-module.exports = { DEFAULT_LANES, DEFAULTS, homeDir, migrateHome, paths, sanitize, load, save, authDirFor, origin, sanitizeCustom };
+module.exports = { DEFAULT_LANES, DEFAULTS, LANE_NAME, MAX_LANE_RUNGS, homeDir, migrateHome, paths, sanitize, load, save, authDirFor, origin, sanitizeCustom };

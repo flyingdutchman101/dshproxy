@@ -115,12 +115,14 @@ async function startBackend(t) {
 
 // The real daemon on spare ports, with the one seam it has: the backend
 // program is not installed or started. `backendExitMs` stands in for the time
-// the program takes to exit.
-async function startGateway(t, { backendExitMs = 30, onBackendStop = null } = {}) {
+// the program takes to exit. `prepare(home)` fills the data folder before the
+// daemon reads it.
+async function startGateway(t, { backendExitMs = 30, onBackendStop = null, prepare = null } = {}) {
   const home = fs.mkdtempSync(path.join(sandbox, "home-"));
   const backend = await startBackend(t);
   const port = await sparePort();
   fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ port, backendPort: backend.port }));
+  if (prepare) await prepare(home);
   const logs = [];
   const events = [];
   const supervisor = {
@@ -1442,4 +1444,241 @@ test("a control call sets one lane's ladder and name, and refuses what it cannot
   }
   assert.deepEqual(read().lanes.primary, ["gpt-6-astra"]);
   assert.ok(read().lanes.scout.length > 0);
+});
+
+// ------------------------------- custom endpoints, settings read again, lane limits -------------------------------
+
+const YAML = require("yaml");
+const app = require("../src/app");
+const savedSettings = require("../src/settings");
+const { SUBSCRIPTION_MODELS } = require("../src/catalog");
+
+const chat = (g, model) => call(g.port, { method: "POST", target: "/v1/chat/completions", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages: [{ role: "user", content: "fixture" }] }) }).done;
+// The model the backend was asked for by the latest chat request.
+const lastServed = (g) => JSON.parse(g.backend.seen.findLast((item) => item.url === "/v1/chat/completions").body).model;
+// A lane as status reports it: [[model, available], ...], or null when there is no such lane.
+const ladderOf = async (g, lane) => (await liveStatus(g.port)).lanes.find(({ name }) => name === lane)?.ladder.map(({ model, available }) => [model, available]) ?? null;
+
+// What the daemon keeps for a few seconds (the accounts, the offered models)
+// is read again: its clock is moved past that time instead of waiting for it.
+function clockAhead(t, ms) {
+  const now = Date.now;
+  Date.now = () => now() + ms;
+  t.after(() => { Date.now = now; });
+}
+
+// A custom endpoint saved the way `dshproxy key custom add` saves it, with its
+// model alone on the main lane. Its base URL is never asked: the stand-in
+// backend answers every request.
+const CUSTOM = "lab/north-chat";
+async function withCustomEndpoint(home) {
+  await app.saveCustom({ name: "lab", baseUrl: "http://127.0.0.1:4000/v1", models: ["north-chat"], apiKey: "synthetic-custom-key" }, home);
+  const saved = savedSettings.load(home);
+  savedSettings.save({ ...saved, lanes: { ...saved.lanes, main: [CUSTOM] } }, home);
+}
+
+test("a custom endpoint's model is still offered on its lane, and still serves there, after the gateway has read its models again", async (t) => {
+  const g = await startGateway(t, { prepare: withCustomEndpoint });
+  assert.deepEqual(await ladderOf(g, "main"), [[CUSTOM, true]]);
+  assert.equal((await chat(g, "lane-main")).status, 200);
+  assert.equal(lastServed(g), CUSTOM);
+
+  clockAhead(t, 6000);
+  assert.deepEqual(await ladderOf(g, "main"), [[CUSTOM, true]], "the model must still be available once the offered models have been read again");
+  const later = await chat(g, "lane-main");
+  assert.equal(later.status, 200, later.text);
+  assert.deepEqual(g.backend.seen.filter((item) => item.url === "/v1/chat/completions").map((item) => JSON.parse(item.body).model), [CUSTOM, CUSTOM]);
+});
+
+test("a lane can be set to a custom endpoint's model, and then serves it", async (t) => {
+  const g = await startGateway(t, { prepare: withCustomEndpoint });
+  const set = await control(g, "lanes/set", { name: "scout", models: [CUSTOM, "gpt-6-luna"] }).done;
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(savedSettings.load(g.home).lanes.scout, [CUSTOM, "gpt-6-luna"]);
+  // The other rung has no account here: it stays on the lane and cannot serve.
+  assert.deepEqual(await ladderOf(g, "scout"), [[CUSTOM, true], ["gpt-6-luna", false]]);
+  const answer = await chat(g, "lane-scout");
+  assert.equal(answer.status, 200, answer.text);
+  assert.equal(lastServed(g), CUSTOM);
+});
+
+// A data folder with a signed-in ChatGPT account (a fixture file without a
+// token) whose backend serves three models of its own, and the given lanes.
+const FIXTURE_MODELS = ["gpt-fixture-a", "gpt-fixture-b", "gpt-fixture-c"];
+const withFixtureAccount = (lanes) => (home) => {
+  fs.mkdirSync(path.join(home, "auth"), { recursive: true });
+  fs.writeFileSync(path.join(home, "auth", "fixture.json"), JSON.stringify({ type: "codex" }));
+  app.saveDiscovery(home, { served: FIXTURE_MODELS.map((id) => ({ id, owned_by: "openai" })), catalog: { codex: FIXTURE_MODELS.map((id) => ({ id, context_length: 8192 })) } });
+  savedSettings.save({ ...savedSettings.load(home), lanes }, home);
+};
+// What `dshproxy preset use` and `dshproxy accounts primary` do beside a
+// running gateway: the settings file changes and the gateway is not told.
+function changeSavedSettings(home, change) {
+  const current = savedSettings.load(home);
+  change(current);
+  savedSettings.save(current, home);
+}
+// "Refresh models": the gateway looks its models up and reads the data folder again.
+const readAgain = async (g) => {
+  const answer = await control(g, "models/refresh", {}).done;
+  assert.equal(answer.status, 200, answer.text);
+};
+
+test("lanes changed in the settings file are the lanes requests are routed by once the gateway has read the file again", async (t) => {
+  const g = await startGateway(t, { prepare: withFixtureAccount({ main: ["gpt-fixture-a"] }) });
+  await chat(g, "lane-main");
+  assert.equal(lastServed(g), "gpt-fixture-a");
+
+  changeSavedSettings(g.home, (saved) => { saved.lanes = { main: ["gpt-fixture-b"], night: ["gpt-fixture-c"] }; });
+  await readAgain(g);
+  assert.deepEqual([await ladderOf(g, "main"), await ladderOf(g, "night")], [[["gpt-fixture-b", true]], [["gpt-fixture-c", true]]]);
+  await chat(g, "lane-main");
+  assert.equal(lastServed(g), "gpt-fixture-b");
+  // A lane the file has gained is a lane, not a model ID passed on as it is.
+  await chat(g, "lane-night");
+  assert.equal(lastServed(g), "gpt-fixture-c");
+});
+
+test("a model switched off in the settings file no longer serves on its lane once the gateway has read the file again", async (t) => {
+  const g = await startGateway(t, { prepare: withFixtureAccount({ main: ["gpt-fixture-a", "gpt-fixture-b"] }) });
+  await chat(g, "lane-main");
+  assert.equal(lastServed(g), "gpt-fixture-a");
+
+  changeSavedSettings(g.home, (saved) => { saved.models.hidden = ["gpt-fixture-a"]; });
+  await readAgain(g);
+  assert.deepEqual(await ladderOf(g, "main"), [["gpt-fixture-a", false], ["gpt-fixture-b", true]]);
+  await chat(g, "lane-main");
+  assert.equal(lastServed(g), "gpt-fixture-b");
+});
+
+test("a primary account chosen in the settings file is the primary account, and the backend is told, once the gateway has read the file again", async (t) => {
+  const g = await startGateway(t, { prepare: withFixtureAccount({ main: ["gpt-fixture-a"] }) });
+  const primary = async () => (await liveStatus(g.port)).accounts.map((account) => [account.provider, account.primary]);
+  assert.deepEqual(await primary(), [["codex", false]]);
+
+  changeSavedSettings(g.home, (saved) => { saved.primary = { codex: "fixture.json" }; });
+  await readAgain(g);
+  assert.deepEqual(await primary(), [["codex", true]]);
+  // The backend is asked to use the chosen account first, and now: not when
+  // the account order is next looked at (five seconds after the start, here).
+  const told = await until(() => g.backend.seen.find((item) => item.method === "PATCH" && item.url === "/v0/management/auth-files/fields"), "the backend to be told the account order", 2000);
+  assert.deepEqual(JSON.parse(told.body), { name: "fixture.json", priority: 10 });
+});
+
+// README: the gateway sets a default model that is gone to a lane "when it
+// updates the routes by itself", as `dsh apply` does. The lane is one the
+// settings hold now.
+test("when the gateway updates the DeepSeek Harness routes by itself, a default model that is gone is set to a lane the settings hold now", async (t) => {
+  const dshHome = fs.mkdtempSync(path.join(sandbox, "dsh-"));
+  const patch = path.join(dshHome, "profiles", "desktop", "cordis.patch.yml");
+  fs.mkdirSync(path.dirname(patch), { recursive: true });
+  fs.writeFileSync(patch, [
+    "- id: llm-pi-ai",
+    "  name: \"@deepseek-ai/dsh-llm-pi-ai\"",
+    "  config:",
+    "    providers:",
+    "      dshproxy-openai:",
+    "        models:",
+    "          - id: gpt-fixture-gone",
+    "- id: agent-default-model",
+    "  name: \"@deepseek-ai/dsh-agent-default-model\"",
+    "  config:",
+    "    provider: dshproxy-openai",
+    "    model: gpt-fixture-gone",
+    ""
+  ].join("\n"));
+  const unused = process.env.DSH_HOME;
+  process.env.DSH_HOME = dshHome;
+  t.after(() => { process.env.DSH_HOME = unused; });
+
+  const g = await startGateway(t, { prepare: withFixtureAccount({ main: ["gpt-fixture-a"] }) });
+  const renamed = await control(g, "lanes/set", { previousName: "main", name: "primary", models: ["gpt-fixture-a"] }).done;
+  assert.equal(renamed.status, 200, renamed.text);
+  assert.equal(JSON.parse(renamed.text).harnessChanged, true);
+  const written = YAML.parse(fs.readFileSync(patch, "utf8"));
+  // The routes were written: the model that is gone is not among them.
+  const routes = written.find((item) => item.id === "llm-pi-ai").config.providers;
+  assert.deepEqual(routes["dshproxy-lanes"].models.map((model) => model.id), ["lane-primary"]);
+  assert.equal(routes["dshproxy-openai"].models.some((model) => model.id === "gpt-fixture-gone"), false);
+  assert.deepEqual(written.find((item) => item.id === "agent-default-model").config, { provider: "dshproxy-lanes", model: "lane-primary" });
+});
+
+// `lanes/set` answers ok only for a lane the settings file holds exactly as
+// sent. The file keeps a lane name of at most 31 characters and a ladder of at
+// most 8 models; it drops a longer name and cuts a longer ladder.
+const KNOWN_MODELS = SUBSCRIPTION_MODELS.map((model) => model.id);
+
+test("a lane name longer than the settings file keeps is refused with one sentence, and the lane stays as it was", async (t) => {
+  const g = await startGateway(t);
+  const before = savedSettings.load(g.home).lanes;
+  const tooLong = "a".repeat(32);
+  const answer = await control(g, "lanes/set", { previousName: "main", name: tooLong, models: ["gpt-6-astra"] }).done;
+  assert.equal(answer.status, 400, `answered ${answer.text}, and the saved lanes are now ${Object.keys(savedSettings.load(g.home).lanes).join(", ")}`);
+  assert.equal(JSON.parse(answer.text).error, "A lane name is lowercase letters, digits and dashes, starting with a letter, at most 31 characters.");
+  assert.deepEqual(savedSettings.load(g.home).lanes, before);
+  assert.deepEqual((await liveStatus(g.port)).lanes.map(({ name }) => name), Object.keys(before));
+
+  // The longest name the file keeps is accepted, and is there afterwards.
+  const longest = "a".repeat(31);
+  const kept = await control(g, "lanes/set", { previousName: "main", name: longest, models: ["gpt-6-astra"] }).done;
+  assert.equal(kept.status, 200, kept.text);
+  assert.deepEqual(savedSettings.load(g.home).lanes[longest], ["gpt-6-astra"]);
+  assert.deepEqual(await ladderOf(g, longest), [["gpt-6-astra", false]]);
+});
+
+test("a ladder longer than the settings file keeps is refused with one sentence, not cut", async (t) => {
+  const g = await startGateway(t);
+  const before = savedSettings.load(g.home).lanes;
+  const nine = KNOWN_MODELS.slice(0, 9);
+  assert.equal(new Set(nine).size, 9);
+  const answer = await control(g, "lanes/set", { name: "main", models: nine }).done;
+  assert.equal(answer.status, 400, `answered ${answer.text}, and the saved ladder is ${JSON.stringify(savedSettings.load(g.home).lanes.main)}`);
+  assert.equal(JSON.parse(answer.text).error, "A lane holds at most 8 models.");
+  assert.deepEqual(savedSettings.load(g.home).lanes, before);
+  assert.deepEqual((await ladderOf(g, "main")).map(([model]) => model), before.main);
+
+  // The longest ladder the file keeps is accepted whole.
+  const eight = nine.slice(0, 8);
+  const kept = await control(g, "lanes/set", { name: "main", models: eight }).done;
+  assert.equal(kept.status, 200, kept.text);
+  assert.deepEqual(JSON.parse(kept.text).models, eight);
+  assert.deepEqual(savedSettings.load(g.home).lanes.main, eight);
+  assert.deepEqual((await ladderOf(g, "main")).map(([model]) => model), eight);
+});
+
+test("whatever name and ladder lanes/set is sent: answered ok, the settings file holds exactly that lane; refused, nothing changed (fixed seed)", async (t) => {
+  const g = await startGateway(t);
+  const random = generator(7);
+  const pick = (count) => Math.floor(random() * count);
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  const rest = `${letters}0123456789-`;
+  assert.ok(KNOWN_MODELS.length >= 12);
+  let lane = "main";
+  const outcomes = { ok: 0, refused: 0 };
+  for (let round = 0; round < 40; round += 1) {
+    // Names of 1 to 36 characters and ladders of 1 to 12 models: both sides of each limit.
+    const name = letters[pick(letters.length)] + Array.from({ length: pick(36) }, () => rest[pick(rest.length)]).join("");
+    const shuffled = [...KNOWN_MODELS];
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const other = pick(index + 1);
+      [shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]];
+    }
+    const models = shuffled.slice(0, 1 + pick(12));
+    const before = savedSettings.load(g.home).lanes;
+    const answer = await control(g, "lanes/set", { previousName: lane, name, models }).done;
+    const after = savedSettings.load(g.home).lanes;
+    const sent = `${name} (${name.length} characters) with ${models.length} models`;
+    if (answer.status === 200) {
+      assert.deepEqual(after[name], models, `answered ok for ${sent}, but the settings file holds ${JSON.stringify(after[name])}`);
+      assert.deepEqual((await ladderOf(g, name)).map(([model]) => model), models);
+      lane = name;
+      outcomes.ok += 1;
+    } else {
+      assert.equal(answer.status, 400, answer.text);
+      assert.deepEqual(after, before, `refused ${sent}, but the settings file changed`);
+      outcomes.refused += 1;
+    }
+  }
+  // The mix reached both answers.
+  assert.ok(outcomes.ok >= 5 && outcomes.refused >= 5, JSON.stringify(outcomes));
 });

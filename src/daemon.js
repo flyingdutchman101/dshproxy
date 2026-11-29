@@ -134,7 +134,9 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   const isAvailable = (model) => {
     if (Date.now() - offered.at > ACCOUNT_CACHE_MS) {
       const discovery = app.readDiscovery(state.home);
-      offered = { isAvailable: app.offeredModels(settings, activeAccounts(), state.readable, discovery).isAvailable, at: Date.now() };
+      // The custom endpoints are passed like at the start: left out, their
+      // models would stop being available at the first re-read.
+      offered = { isAvailable: app.offeredModels(settings, activeAccounts(), state.readable, discovery, state.custom).isAvailable, at: Date.now() };
     }
     return offered.isAvailable(model) || availability({ accounts: activeAccounts(), providers: state.readable })(model);
   };
@@ -198,6 +200,16 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   let harnessNote = null;
   const syncHarness = (reason) => serial(() => syncNow(reason));
   async function syncNow(reason) {
+    // The snapshot below reads the settings file again. What can change while
+    // the gateway runs (the lanes, the models switched on or off, the primary
+    // accounts) is taken over from the file here, in the same step, so requests
+    // are routed by the settings the profile is written from. Not after the
+    // snapshot: a control call may save in between, and would be undone. Host,
+    // ports and the rest stay as they were at the start.
+    const saved = settingsFile.load(state.home);
+    const primaryChanged = JSON.stringify(saved.primary) !== JSON.stringify(settings.primary);
+    Object.assign(settings, { lanes: saved.lanes, models: saved.models, primary: saved.primary });
+    if (primaryChanged) order.refresh();
     state = await app.snapshot(state.home);
     // The chat models and the video entries that are switched on.
     const offeredNow = app.profileModels(state);
@@ -205,8 +217,10 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     if (print2 === lastFingerprint) return { changed: false };
     const first = lastFingerprint === null;
     try {
-      // Only profiles that already have DSHProxy routes are written.
-      const result = profile.apply(offeredNow, state.origin, profile.dshHome(), { keepModelPrefixes: state.unreadable, onlyApplied: true });
+      // Only profiles that already have DSHProxy routes are written. The lanes
+      // are passed as `dsh apply` passes them: without them a default model
+      // that is missing or gone cannot be set to a lane.
+      const result = profile.apply(offeredNow, state.origin, profile.dshHome(), { keepModelPrefixes: state.unreadable, onlyApplied: true, lanes: state.settings.lanes });
       lastFingerprint = print2;
       const changed = result.profiles.filter((item) => item.changed).map((item) => item.profile);
       if (changed.length) {
@@ -401,20 +415,24 @@ async function start({ home, print = console.log, restart = null, exit = null, b
       },
       // Sets one lane's ladder and name (`lanes/set`), as the Mac app's lane editor does: a simple
       // list in, the same list saved. Names a lane ID cannot hold, models that are not offered, an
-      // empty ladder and a name already used are refused with one sentence.
+      // empty ladder and a name already used are refused with one sentence. So are a name and a
+      // ladder longer than the settings file keeps (its own limits, from settings.js): saved, the
+      // name would be dropped and the ladder cut, and the answer would be ok all the same.
       "POST lanes/set": async ({ name, previousName, models }) => {
         const laneName = String(name || "");
         const ladder = Array.isArray(models) ? models.map((model) => String(model)) : [];
-        if (!/^[a-z][a-z0-9-]{0,31}$/.test(laneName)) throw new Error("A lane name is lowercase letters, digits and dashes, starting with a letter, at most 32 characters.");
+        if (!settingsFile.LANE_NAME.test(laneName)) throw new Error("A lane name is lowercase letters, digits and dashes, starting with a letter, at most 31 characters.");
         if (!ladder.length) throw new Error("A lane needs at least one model.");
+        if (ladder.length > settingsFile.MAX_LANE_RUNGS) throw new Error(`A lane holds at most ${settingsFile.MAX_LANE_RUNGS} models.`);
         if (new Set(ladder).size !== ladder.length) throw new Error("A model cannot appear twice on one lane.");
         const current = settingsFile.load(state.home);
         const from = previousName === undefined ? laneName : String(previousName);
         if (!current.lanes[from]) throw new Error(`There is no lane called ${from} to change.`);
         if (laneName !== from && current.lanes[laneName]) throw new Error(`There is already a lane called ${laneName}.`);
         // A lane may name a model that cannot serve right now (its rung then shows ✗); what it
-        // may not name is a model the gateway does not know at all.
-        const offeredIds = app.offeredModels(settings, activeAccounts(), state.readable, app.readDiscovery(state.home)).models.map((model) => model.id);
+        // may not name is a model the gateway does not know at all. A custom endpoint's models
+        // are known.
+        const offeredIds = app.offeredModels(settings, activeAccounts(), state.readable, app.readDiscovery(state.home), state.custom).models.map((model) => model.id);
         const known = (model) => !model.startsWith("lane-") && (Boolean(catalog.findModel(model)) || offeredIds.includes(model));
         const unknown = ladder.filter((model) => !known(model));
         if (unknown.length) throw new Error(`Not offered right now: ${unknown.join(", ")}.`);

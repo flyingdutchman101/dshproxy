@@ -88,3 +88,18 @@ test("settings without custom endpoints default to an empty list", (t) => {
   const home = tempHome(t);
   assert.deepEqual(settings.load(home).custom, []);
 });
+
+// The storage limits of a lane: a name of at most 31 characters, a ladder of
+// at most 8 models. The gateway's lane editor refuses what these would change
+// (test/daemon.test.js), so the limits it is given must be the ones applied here.
+test("a lane keeps a name of 31 characters and a ladder of 8 models; a longer name is dropped and a longer ladder cut", (t) => {
+  const home = tempHome(t);
+  const ladder = (count) => Array.from({ length: count }, (_, index) => `model-${index}`);
+  const longest = "a".repeat(31);
+  const tooLong = "a".repeat(32);
+  settings.save({ lanes: { [longest]: ladder(8), [tooLong]: ladder(2), main: ladder(9) } }, home);
+  assert.deepEqual(settings.load(home).lanes, { [longest]: ladder(8), main: ladder(8) });
+
+  assert.equal(settings.MAX_LANE_RUNGS, 8);
+  assert.deepEqual([longest, tooLong, "Main", "1st", ""].map((name) => settings.LANE_NAME.test(name)), [true, false, false, false, false]);
+});
