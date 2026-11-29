@@ -199,11 +199,16 @@ for (const action of ['stop','abort','unresponsive stop']) test(`${action} close
     child.stdout.once('data',()=>note('protocol-output'));
   },{onGuardianStage:note})]);
   phase='descendant readiness';const s=await Promise.race([connected.promise,deadline]);
+  assert.equal(s.destroyed,false,'descendant must still be connected when teardown starts');
+  // Windows can report a reset before close when the Job kills the socket owner.
+  // A reset alone is not success: the same close event and deadline are required.
+  let socketError; s.once('error',error=>{socketError=error;});
   const gone=new Promise(resolve=>s.once('close',()=>resolve(true)));
   phase='guardian termination';if(action==='abort')controller.abort(); await Promise.race([c.close(),deadline]);
   clearTimeout(timer);
   const timeout=AbortSignal.timeout(1500);
   assert.equal(await Promise.race([gone,new Promise(resolve=>timeout.addEventListener('abort',()=>resolve(false),{once:true}))]),true,'owned descendant survived close');
+  if(socketError && !(process.platform==='win32' && socketError.code==='ECONNRESET')) throw socketError;
 });
 
 test('rejects an oversized unterminated frame without waiting for a newline',async t=>{
