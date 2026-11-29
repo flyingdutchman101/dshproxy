@@ -90,10 +90,43 @@ test('an exposure answer that arrives later is waited for before anything is quo
   await v.ask(v.create({exposed}));assert.equal(v.calls.length,0);assert.doesNotMatch(v.answer,/Download MP3/);assert.deepEqual(v.mp3(),[]);
  }
  await v.ask(v.create({exposed:later(false)}));assert.match(v.answer,/Download MP3/);assert.equal(v.calls.length,1);
- // An entry switched off while the exposure answer was on its way is not run.
- const off=await quotedVoice({exposed:()=>new Promise(resolve=>setTimeout(()=>resolve(false),5))});
- const pending=off.ask();await voice.set(off.home,model,false);await pending;
- assert.equal(off.calls.length,0);
+});
+
+// An exposure check that the test answers itself, one question at a time, so no timer decides what happens first.
+function held(){
+ const asked=[],wanted=[];
+ return {exposed:()=>new Promise((resolve,reject)=>{const call={resolve,reject};if(wanted.length)wanted.shift()(call);else asked.push(call);}),
+  next:()=>new Promise(resolve=>{if(asked.length)resolve(asked.shift());else wanted.push(resolve);})};
+}
+const REFUSED='Voice picker disabled, cancelled, or exposed to automation. No request sent.';
+
+// A confirmation asks about exposure twice: before it claims the quote, and again after the claim, just before the spend.
+for(const change of ['switched off','cancelled']) for(const when of ['before the quote is claimed','after the quote is claimed']) test(`an entry ${change} while the exposure answer is awaited ${when} is not run`,async()=>{
+ const v=await quotedVoice({}),check=held(),controller=new AbortController();
+ const pending=v.create({exposed:check.exposed}).answer({model,messages:v.messages},s=>{v.answer=s;},{signal:controller.signal});
+ if(when.startsWith('after'))(await check.next()).resolve(false);
+ const call=await check.next();
+ // The picker is waiting for this answer. The change happens now, and only then does the answer say "not exposed".
+ if(change==='switched off')await voice.set(v.home,model,false);else controller.abort();
+ call.resolve(false);await pending;
+ assert.equal(v.calls.length,0);assert.deepEqual(v.mp3(),[]);
+ assert.equal(v.answer,when.startsWith('after')?'Voice request cancelled.':REFUSED);
+ // Later, with the entry on: a quote refused before its claim is still good for one request, a claimed quote stays used.
+ await voice.set(v.home,model,true);await v.ask();
+ if(when.startsWith('after')){assert.match(v.answer,/already used/);assert.equal(v.calls.length,0);}
+ else{assert.match(v.answer,/Download MP3/);assert.equal(v.calls.length,1);}
+});
+
+for(const [how,exposed] of [['rejects',()=>Promise.reject(Error('fixture'))],['throws',()=>{throw Error('fixture');}]]) test(`an exposure check that ${how} counts as exposed: the refusal says nothing was sent, with no word of a charge`,async()=>{
+ // Asked for a quote: none is written.
+ assert.equal((await quotedVoice({exposed})).quote,REFUSED);
+ // Asked to confirm: nothing is spent and the quote stays unused.
+ const v=await quotedVoice({});
+ await v.ask(v.create({exposed}));assert.equal(v.answer,REFUSED);assert.equal(v.calls.length,0);assert.deepEqual(v.mp3(),[]);
+ // Failing only at the question after the claim: still nothing is spent, and the answer is the one an exposed entry gets there.
+ let asked=0;await v.ask(v.create({exposed:()=>asked++?exposed():false}));
+ assert.equal(v.answer,'Voice request cancelled.');assert.equal(asked,2);assert.equal(v.calls.length,0);assert.deepEqual(v.mp3(),[]);
+ await v.ask();assert.match(v.answer,/already used/);assert.equal(v.calls.length,0);
 });
 
 for(const change of ['switched off','exposed to automation']) test(`audio that was paid for is kept when the entry is ${change} while it is generated`,async()=>{

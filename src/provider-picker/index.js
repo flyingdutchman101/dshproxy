@@ -56,8 +56,13 @@ function create({ home, exposed = () => true, context = {} }) {
       try {
         cleanup();
         if (options.signal?.aborted) return write('Request cancelled. No request sent.');
-        // exposed() may answer later (the video picker awaits it too); anything but false refuses.
-        if (!settings.enabled(home) || (await exposed()) !== false || body?.model !== settings.ID) {
+        // exposed() may answer later (the video picker awaits it too): its answer is waited for first, and anything
+        // but false refuses. A check that fails counts as exposed, as in the video picker: nothing was sent.
+        let hidden = false;
+        try { hidden = (await exposed()) === false; } catch { /* Stays exposed. */ }
+        // The switch is read only after that answer, and nothing is awaited from here to the paid call:
+        // an entry switched off while the answer was on its way is not run.
+        if (!hidden || !settings.enabled(home) || body?.model !== settings.ID) {
           return write('Foreplay picker is disabled or exposed to automation. No request sent.');
         }
         const request = classify.classify(body);

@@ -82,8 +82,11 @@ function prune(folder,time){
  return count;
 }
 function create({home,exposed=()=>true,generate=run,now=Date.now}){return {async answer(body,write,options={}){try{
- // exposed() may answer later (the video picker awaits it too): its answer is waited for, and anything but false refuses.
- const r=classify(body),folder=dir(home);const allowed=async()=>entries(home).some(m=>m.id===body.model)&&(await exposed())===false&&!options.signal?.aborted;
+ // exposed() may answer later (the video picker awaits it too): its answer is waited for first, and anything but false refuses.
+ // A check that fails counts as exposed, as in the video picker. The switch and the cancel flag are read only after that answer,
+ // with nothing awaited in between: an entry switched off while the answer was on its way is not run.
+ const r=classify(body),folder=dir(home);const hidden=async()=>{try{return (await exposed())===false;}catch{return false;}};
+ const allowed=async()=>await hidden()&&entries(home).some(m=>m.id===body.model)&&!options.signal?.aborted;
  if(!await allowed())return write('Voice picker disabled, cancelled, or exposed to automation. No request sent.');
  if((r.kind==='confirm'||r.kind==='refusal') && r.turn){
  const file=path.join(folder,r.turn.quoteId+'.json');let saved;try{saved=JSON.parse(fs.readFileSync(file,'utf8'));}catch{return write('No matching voice request.');}
