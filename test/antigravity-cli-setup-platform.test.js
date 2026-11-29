@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {gzipSync} = require('node:zlib');
+const directoryIO={lstat:async()=>({isSymbolicLink:()=>false,isDirectory:()=>true,uid:501,mode:0o755})};
 
 // Minimal USTAR archive of inert bytes (no fixture payload is ever executed).
 function archive(name,body) {
@@ -20,7 +21,7 @@ async function fixture(t,fetchOverride,extras={}) {
   t.after(()=>fs.rm(home,{recursive:true,force:true}));
   const win=process.platform==='win32',name=win?'win32':'darwin';
   const body=Buffer.from('inert test artifact'),bytes=win?body:archive('antigravity',body),calls=[];
-  const p=platform.createPlatform({platform:name,arch:'arm64',home,env:{LOCALAPPDATA:home},
+  const p=platform.createPlatform({platform:name,arch:'arm64',home,env:{LOCALAPPDATA:home,SystemRoot:'C:\\Windows'},exec:async()=>({stdout:'unelevated\n'}),
     pins:{[name+'-arm64']:['fixture/payload',bytes.length,createHash('sha512').update(bytes).digest('hex')]},
     fetchImpl:async(url,options)=>{calls.push({url,options});return fetchOverride?fetchOverride(bytes):new Response(bytes);},...extras});
   return {home,p,body,calls};
@@ -57,7 +58,7 @@ test('pre-aborted install makes no request',async t=>{
 });
 for(const name of ['darwin','win32'])test(`opens a visible native ${name} terminal for bare CLI, no prompt or parent credentials`,async()=>{
   const calls=[];const env={LOCALAPPDATA:'C:\\Users\\Some User\\AppData\\Local',SystemRoot:'C:\\Windows',FAKE_API_KEY:'do-not-pass'};
-  const p=platform.createPlatform({platform:name,arch:'arm64',home:'/Users/Some User',env,checkExe:async()=>{},exec:async(...args)=>calls.push(args)});
+  const p=platform.createPlatform({platform:name,arch:'arm64',home:'/Users/Some User',env,inspect:directoryIO,geteuid:()=>501,checkExe:async()=>{},exec:async(...args)=>args[1].at(-1).includes('GetCurrent()')?{stdout:'unelevated\n'}:calls.push(args)});
   const {executable}=p.installerInfo();await p.signIn({executable});assert.equal(calls.length,1);
   const [command,args,options]=calls[0];assert.equal(options.shell,false);assert.ok(options.timeout<=10000);assert.ok(!('FAKE_API_KEY' in options.env));
   if(name==='darwin'){assert.equal(command,'/usr/bin/open');assert.deepEqual(args,['-a','/System/Applications/Utilities/Terminal.app',executable]);}
@@ -67,41 +68,47 @@ for(const name of ['darwin','win32'])test(`opens a visible native ${name} termin
 });
 test('discloses accented and CJK homes exactly while rejecting invisible characters',async()=>{
   for(const [user,ok] of [['André张',true],['Andre\u0301',true],['Name\nInjected',false],['name\u202etxt',false],['张\u200b',false],['A\ufe0f',false]]) {
-    const home='/Users/'+user,messages=[];const p=platform.createPlatform({platform:'darwin',arch:'arm64',home,geteuid:()=>501,exec:async(cmd,args,opts)=>{messages.push(opts.env.DSHPROXY_AGY_DISCLOSURE);return {stdout:'allow\n'};}});
-    assert.equal(await p.confirmSetup({action:'install'}),ok);assert.equal(messages.length,ok?1:0);if(ok)assert.ok(messages[0].includes(home+'/.local/bin/agy'));
+    const home='/Users/'+user,messages=[];const p=platform.createPlatform({platform:'darwin',arch:'arm64',home,geteuid:()=>501,inspect:directoryIO,exec:async(cmd,args,opts)=>{messages.push(opts.env.DSHPROXY_AGY_DISCLOSURE);return {stdout:'allow\n'};}});
+    assert.equal(await p.confirmSetup({install:true}),ok);assert.equal(messages.length,ok?1:0);if(ok)assert.ok(messages[0].includes(home+'/.local/bin/agy'));
   }
 });
 test('a Homebrew launcher discloses and opens only the trusted regular Cellar target; unsafe links explain recovery',async()=>{
   const exe='/opt/homebrew/bin/agy';let resolved='/opt/homebrew/Cellar/agy/1/bin/agy';const calls=[];
   const p=platform.createPlatform({platform:'darwin',arch:'arm64',home:'/Users/Test',geteuid:()=>501,inspect:{
-    lstat:async name=>({isFile:()=>name===resolved,isSymbolicLink:()=>name===exe,uid:501,gid:80,mode:0o755}),
+    lstat:async name=>({isDirectory:()=>name!==resolved && name!==exe,isFile:()=>name===resolved,isSymbolicLink:()=>name===exe,uid:501,gid:80,mode:0o755}),
     realpath:async()=>resolved,access:async()=>{}},exec:async(cmd,args,opts)=>{calls.push({cmd,args,opts});return {stdout:'allow\n'};}});
-  assert.equal(await p.confirmSetup({action:'connect',executable:exe}),true);assert.ok(calls.at(-1).opts.env.DSHPROXY_AGY_DISCLOSURE.includes(resolved));
+  assert.equal(await p.confirmSetup({install:false,executable:exe}),true);assert.ok(calls.at(-1).opts.env.DSHPROXY_AGY_DISCLOSURE.includes(resolved));
   await p.signIn({executable:exe});assert.equal(calls.at(-1).args.at(-1),resolved);
-  resolved='/tmp/agy';const count=calls.length;await assert.rejects(p.confirmSetup({action:'signIn',executable:exe}),{code:'SETUP_UNSAFE_EXECUTABLE',message:/reinstall/i});assert.equal(calls.length,count);
+  resolved='/tmp/agy';const count=calls.length;await assert.rejects(p.confirmSetup({install:false,executable:exe}),{code:'SETUP_UNSAFE_EXECUTABLE',message:/reinstall/i});assert.equal(calls.length,count);
   await assert.rejects(p.signIn({executable:exe}),/reinstall/i);
 });
 test('pre-elevated macOS denies without GUI and Windows tests the actual token before the dialog',async()=>{
   let calls=0;const m=platform.createPlatform({platform:'darwin',arch:'arm64',home:'/Users/test',geteuid:()=>0,exec:async()=>{calls++;return {stdout:'allow\n'};}});
-  assert.equal(await m.confirmSetup({action:'install'}),false);assert.equal(calls,0);
+  assert.equal(await m.confirmSetup({install:true}),false);assert.equal(calls,0);
   const w=platform.createPlatform({platform:'win32',arch:'x64',env:{SystemRoot:'C:\\Windows',LOCALAPPDATA:'C:\\Users\\T\\Local'},exec:async(cmd,args)=>{
-    const script=args.at(-1);assert.match(script,/GetCurrent\(\)/);assert.match(script,/IsInRole\(.*Administrator\).*exit 1.*MessageBox/s);calls++;return {stdout:''};}});
-  assert.equal(await w.confirmSetup({action:'install'}),false);assert.equal(calls,1);
+    const script=args.at(-1);assert.match(script,/GetCurrent\(\)/);assert.match(script,/IsInRole\(.*Administrator\).*exit 1/s);assert.doesNotMatch(script,/MessageBox/);calls++;return {stdout:''};}});
+  assert.equal(await w.confirmSetup({install:true}),false);assert.equal(calls,1);
 });
-for(const name of ['darwin','win32'])test(`native ${name} consent binds the visible disclosure and accepts only an affirmative dialog result`,async()=>{
+// One question covers the whole setup (spec 0022). It must still be answerable
+// long after it appeared: the first live run lost three dialogs that removed
+// themselves after 85 seconds.
+for(const name of ['darwin','win32'])test(`native ${name} consent is one lasting question that names every step and accepts only an explicit yes`,async()=>{
   let result='allow\n';const calls=[];
-  const p=platform.createPlatform({platform:name,arch:'x64',home:'/Users/Example',geteuid:()=>501,env:{LOCALAPPDATA:'C:\\Users\\Example\\AppData\\Local',SystemRoot:'C:\\Windows'},checkExe:async()=>{},exec:async(cmd,args,options)=>{
+  const p=platform.createPlatform({platform:name,arch:'x64',home:'/Users/Example',inspect:directoryIO,geteuid:()=>501,env:{LOCALAPPDATA:'C:\\Users\\Example\\AppData\\Local',SystemRoot:'C:\\Windows'},checkExe:async()=>{},exec:async(cmd,args,options)=>{
+    if(args.at(-1).includes('GetCurrent()'))return {stdout:'unelevated\n'};
     calls.push({cmd,args,options});if(result instanceof Error) throw result;return {stdout:result};
   }});
-  const info=p.installerInfo();for(const action of ['install','signIn','connect']){
-    assert.equal(await p.confirmSetup({action,executable:info.executable}),true);
+  const info=p.installerInfo();for(const install of [true,false]){
+    assert.equal(await p.confirmSetup({install,executable:info.executable}),true);
     const {cmd,args,options}=calls.at(-1);assert.match(cmd,name==='darwin'?/^\/usr\/bin\/osascript$/:/\\powershell\.exe$/i);
-    const msg=options.env.DSHPROXY_AGY_DISCLOSURE;assert.ok(msg.includes(info.executable));assert.equal(options.shell,false);assert.ok(options.timeout>1000 && options.timeout<=120000);
+    const msg=options.env.DSHPROXY_AGY_DISCLOSURE;assert.ok(msg.includes(info.executable));assert.equal(options.shell,false);
+    assert.equal(options.timeout,undefined,'the question does not expire');assert.doesNotMatch(args.join(' '),/giving up|gave up/);
     assert.ok(!args.join(' ').includes(info.executable));
-    if(action==='install'){for(const value of [info.version,info.url,String(info.bytes)])assert.ok(msg.includes(value));assert.match(msg,/install/i);assert.match(msg,/discover/i);}
-    else assert.match(msg,action==='connect'?/discover/i:/sign.in/i);
+    for(const step of [/sign.in/i,/model list/i,/test message/i,/quota/i])assert.match(msg,step);
+    if(install){for(const value of [info.version,info.url,String(info.bytes)])assert.ok(msg.includes(value));assert.match(msg,/download and install/i);}
+    else assert.doesNotMatch(msg,/download/i);
   }
-  for(const reply of ['', 'cancel\n','allow\nextra\n',new Error('timeout')]){result=reply;assert.equal(await p.confirmSetup({action:'install'}),false);}
-  const count=calls.length;assert.equal(await p.confirmSetup({action:'install',signal:AbortSignal.abort()}),false);
-  assert.equal(await p.confirmSetup({action:'signIn',executable:'unknown'}),false);assert.equal(await p.confirmSetup({action:'other'}),false);assert.equal(calls.length,count);
+  for(const reply of ['', 'cancel\n','allow\nextra\n',new Error('closed')]){result=reply;assert.equal(await p.confirmSetup({install:true}),false);}
+  const count=calls.length;assert.equal(await p.confirmSetup({install:true,signal:AbortSignal.abort()}),false);
+  assert.equal(await p.confirmSetup({install:false,executable:'unknown'}),false);assert.equal(await p.confirmSetup({install:'yes'}),false);assert.equal(await p.confirmSetup({}),false);assert.equal(calls.length,count);
 });

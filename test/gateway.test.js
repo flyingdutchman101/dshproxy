@@ -407,6 +407,52 @@ test("a forced model that is out of quota returns its error and runs nothing els
   assert.deepEqual(backend.seen.map((request) => request.model), ["gemini-3.8-flash-high"]);
 });
 
+for (const scenario of [
+  { name: "three distinct prompt-size rejections", status: 400, models: ["a", "b", "c"] },
+  { name: "three 429s from the same model", status: 429, models: ["a", "a", "a"] },
+  { name: "three distinct actual 429s", status: 429, models: ["a", "b", "c"], cooling: true }
+]) {
+  test(`account cooldown evidence: ${scenario.name}`, async (t) => {
+    const backend = await startBackend(t, (model) => ["sibling", "backup"].includes(model)
+      ? { status: 200, body: { served: model } }
+      : { status: scenario.status, body: { error: { message: scenario.status === 400 ? "prompt is too long" : "quota exhausted" } } });
+    let clock = Date.now();
+    const { url } = await startGateway(t, backend.port, {
+      lanes: { a: ["a", "backup"], b: ["b", "backup"], c: ["c", "backup"], probe: ["sibling", "backup"] },
+      accountOf: (model) => model === "backup" ? "other" : "shared",
+      now: () => clock
+    });
+    for (const model of scenario.models) {
+      await (await post(url, { model: `lane-${model}` })).json();
+      // Allow the same model to be tried again without advancing the account clock.
+      clock += 3600000;
+    }
+    assert.deepEqual(backend.seen.map((r) => r.model), scenario.models.flatMap((model) => [model, "backup"]));
+    const probe = await post(url, { model: "lane-probe" });
+    assert.deepEqual(await probe.json(), { served: scenario.cooling ? "backup" : "sibling" });
+  });
+}
+
+for (const [ageMs, expected] of [[44_999, "backup"], [45_000, "sibling"]]) {
+  test(`account strike expiry: oldest 429 is ${ageMs}ms old`, async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const backend = await startBackend(t, (model) => ["sibling", "backup"].includes(model)
+      ? { status: 200, body: { served: model } }
+      : { status: 429, body: { error: { message: "quota exhausted" } } });
+    const { url } = await startGateway(t, backend.port, {
+      lanes: { first: ["a", "backup"], rest: ["b", "c", "sibling", "backup"] },
+      accountOf: (model) => model === "backup" ? "other" : "shared"
+    });
+    assert.deepEqual(await (await post(url, { model: "lane-first" })).json(), { served: "backup" });
+    now += ageMs;
+    assert.deepEqual(await (await post(url, { model: "lane-rest" })).json(), { served: "sibling" });
+    // Account cooldown is consulted when building the next request's ladder.
+    assert.deepEqual(await (await post(url, { model: "lane-rest" })).json(), { served: expected });
+    assert.deepEqual(backend.seen.map((r) => r.model), ["a", "backup", "b", "c", "sibling", expected]);
+  });
+}
+
 test("a lane still fails over, and skips an account that is rate-limiting", async (t) => {
   const accounts = { "gpt-6-astra": "codex", "gemini-a": "google", "gemini-b": "google", "gemini-c": "google", "claude-x": "claude" };
   const backend = await startBackend(t, (model) => (model === "claude-x" ? { status: 200, body: { served: model } } : { status: 429, body: { error: { message: "Resource has been exhausted (e.g. check quota)." } } }));

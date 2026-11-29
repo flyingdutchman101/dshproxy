@@ -98,6 +98,51 @@ jobs:
           echo "pass $pass, fail $fail"
           test "$fail" -eq 0 && test "$pass" -ge 914
 
+      - name: Package and smoke-test the compiled Windows kit
+        if: matrix.node == '24.x'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/package-windows.py --ci-exe DSHProxy.exe --ci-guardian DSHProxyAcpGuardian.exe
+          if ($LASTEXITCODE) { throw 'Windows packaging failed' }
+          $zip = (Resolve-Path dist/DSHProxy-Windows.zip).Path
+          $smoke = Join-Path $env:RUNNER_TEMP 'DSHProxy Windows smoke'
+          Expand-Archive -LiteralPath $zip -DestinationPath $smoke
+          Push-Location (Join-Path $smoke 'DSHProxy')
+          try {
+            if (-not (Test-Path ./DSHProxy.exe -PathType Leaf)) { throw 'Missing compiled desktop app' }
+            node -e "const {spawnOwned}=require('./src/antigravity-cli/process-tree'); const p=spawnOwned(process.execPath,['-e','process.stdin.pipe(process.stdout)'],{cwd:process.cwd()}); let out=''; p.stdout.on('data',b=>out+=b);const timer=setTimeout(()=>p.kill(),5000);p.on('close',()=>{clearTimeout(timer);if(out!=='probe')process.exitCode=1});p.stdin.end('probe')"
+            if ($LASTEXITCODE) { throw 'Packaged ACP guardian echo failed' }
+            npm ci --ignore-scripts --offline --no-audit --no-fund
+            if ($LASTEXITCODE) { throw 'Packaged dependencies failed' }
+            node bin/dshproxy.js --help
+            if ($LASTEXITCODE) { throw 'Packaged CLI failed' }
+            node -e "if (typeof require('./src/antigravity-cli/client.js').connect !== 'function') throw Error('Missing ACP client')"
+            if ($LASTEXITCODE) { throw 'Packaged ACP client failed to load' }
+            node --input-type=module -e "import('./integrations/dsh-video/lib/auto-native-connection.js').then(m=>{if(m.createAutoNativeConnection()!==undefined)throw Error('Auto unexpectedly enabled')})"
+            if ($LASTEXITCODE) { throw 'Packaged native import failed' }
+            # Open a synthetic, read-only window (no gateway, tray, profile or provider).
+            $fixture = Join-Path $env:GITHUB_WORKSPACE 'app/preview-limits.json'
+            $gui = Start-Process -FilePath (Resolve-Path ./DSHProxy.exe) -ArgumentList "--preview --preview-limits `"$fixture`"" -PassThru
+            try {
+              $deadline = [DateTime]::UtcNow.AddSeconds(30)
+              do { Start-Sleep -Milliseconds 250; $gui.Refresh() } until ($gui.HasExited -or $gui.MainWindowHandle -ne 0 -or [DateTime]::UtcNow -gt $deadline)
+              if ($gui.HasExited -or !$gui.MainWindowHandle -or !$gui.CloseMainWindow()) { throw 'Packaged preview window did not open or close' }
+              if (!$gui.WaitForExit(15000) -or $gui.ExitCode -ne 0) { throw 'Packaged preview window did not exit cleanly' }
+            } finally { if (!$gui.HasExited) { $gui.Kill() }; $gui.Dispose() }
+          } finally { Pop-Location }
+          (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() + '  DSHProxy-Windows.zip' | Set-Content -Encoding ascii dist/DSHProxy-Windows.zip.sha256
+      - name: Retain Windows kit for release review (not a deployment)
+        if: matrix.node == '24.x'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: DSHProxy-Windows-${{ github.sha }}
+          path: |
+            dist/DSHProxy-Windows.zip
+            dist/DSHProxy-Windows.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   test-macos:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -131,3 +176,16 @@ jobs:
       # The macOS app (stage D): its non-UI part is checked, and the app is built.
       - run: swift run --package-path app-macos KitChecks
       - run: app-macos/build.sh
+      - name: Package and relocate native macOS kit
+        if: matrix.node == '24.x'
+        run: python3 scripts/package-macos.py --arch "$(uname -m)"
+      - name: Retain native macOS kit for release review
+        if: matrix.node == '24.x'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: DSHProxy-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            dist/DSHProxy-macOS-*.zip
+            dist/DSHProxy-macOS-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

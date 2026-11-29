@@ -62,7 +62,9 @@ open DSHProxy.app
 
 - **Accounts**: one card per subscription with its plan and, for each limit window (5-hour, daily, weekly, monthly, and per-model limits such as Claude Fable), a bar of what is left and when it resets. ChatGPT accounts that have free limit resets show **Use a reset**. Bars turn amber below 30% and red below 10%, and a tray notification warns once when a limit drops to 10%. Pause, resume or sign out of an account (signing out asks first). **+ Add account** walks through sign-in: pick the service, the provider's page opens in your browser, and the window confirms which account was added. Kimi shows a short code to type instead.
 - **API keys**: add, replace or remove keys.
-- **Lanes**: each ladder, with ✓ can serve, ✗ no account or key, ⏸ sitting out.
+- **Lanes**: see each ladder’s availability. **Edit lanes…** renames a lane or adds, removes and reorders its backup models. Cancel discards the draft; Save updates the running gateway. The raw settings editor is still available.
+- **Models → API catalog**: browse by model, provider, region or readiness and copy an exact route ID. Browsing does not enable a route. Only **Refresh catalog** requests fresh public metadata.
+- **Provider picker availability**: toggles save the preference. Use **Apply to DeepSeek Harness** separately when you want to write profiles.
 - **DeepSeek Harness**: preview, apply or remove the routes.
 - **Log**: live gateway output.
 
@@ -98,13 +100,22 @@ Restart the gateway and run `dsh apply` afterwards, then restart DeepSeek Harnes
 
 Use this when you want **Google's coding agent** to run a turn. The existing `login antigravity` route still serves ordinary model requests; enabling the CLI does not change that route or any lane.
 
-1. With DSHProxy’s Harness plugin enabled, type **`/antigravity-setup`** in a direct DSH session. Nothing installs on startup or when you browse the picker. If the command is missing, check the existing *video* bundle with `node bin/dshproxy.js dsh bundle status` and restart Harness if you just installed or updated the bundle.
-2. If the CLI is missing, review the macOS or Windows installation dialog. Cancel is the default. Only after you explicitly approve does DSHProxy download Google's pinned release, verify it, and place it in your user account. If the CLI is already installed, setup skips installation and offers to connect it. If account discovery needs sign-in, DSH offers to open Google's CLI; finish sign-in there. DSH does not read passwords or tokens.
-3. Setup discovers the account's models automatically without sending a chat prompt. Select one under **Antigravity CLI** to use it. Setup and agent turns require a direct session that already permits full filesystem access and interactive approvals. The integration does not relax either setting.
+**In the DSHProxy desktop app (the usual way).** Connect an Antigravity account under **Chat → Accounts**. Right after it connects, DSHProxy asks once whether to set up Google's CLI as well; if you connected the account earlier, choose **Antigravity CLI → Connect…** there instead. The one question lists everything setup will do:
 
-**Manual alternative:** install the [official CLI](https://antigravity.google/docs/getting-started?tab=cli), run `agy` to sign in, and choose **Chat → Accounts → Antigravity CLI → Connect** in DSHProxy. Check status, refresh discovery, or switch the integration off with `node bin/dshproxy.js agy status|connect|off`. Turning it off does not uninstall the executable.
+1. Download Google's pinned CLI release, verify it and install it in your user account, if it is not installed yet.
+2. Open Google's sign-in in your browser if you are not signed in. You sign in yourself; DSHProxy does not see your password or tokens.
+3. Read your account's model list.
+4. Send one short test message, which uses a little of your Google quota.
 
-Google's [ACP interface](https://antigravity.google/docs/ide/extensions/acp/) runs the agent with its own tools, settings and account quota. Each turn starts a fresh agent session, not a persistent Google conversation. Review the workspace and permission requests in Harness. Google's pre-existing allow/deny rules still apply: actions already allowed there may not prompt. Turn the integration off in Accounts to withdraw the models and stop active CLI turns; this does not sign you out of Google.
+Cancel is the default, the question does not close by itself, and saying no leaves the proxy account as it is. While setup runs the app shows the current step, and it ends with a plain result: ready, sign-in not finished, Google wants your account verified first, the Harness plugin is missing, and so on, each with what to do next. Nothing is installed at startup or when you open a tab. When the CLI is connected, **Refresh models** re-reads the list.
+
+**In Harness.** Type **`/antigravity-setup`** in a direct session. It does the same after one system dialog. The session must already have full filesystem access and plan mode off; it does not need interactive approvals. If the command is missing, check the plugin with `node bin/dshproxy.js dsh bundle status` and restart Harness if you just installed or updated it.
+
+**From a terminal.** `node bin/dshproxy.js agy setup` asks in the same system dialog. `agy plan` shows what setup would do without doing it; `agy status|connect|off` inspect, refresh the model list, or disable the integration. No option or environment variable answers the question for you. Turning the integration off does not uninstall the CLI or sign you out of Google.
+
+Agent turns on Windows and macOS need a direct full-access session with interactive approvals set to **Ask** and plan mode off. The integration does not change any Harness setting.
+
+Google's [ACP interface](https://antigravity.google/docs/ide/extensions/acp/) runs the agent with its own tools, settings and account quota. Each turn starts a fresh agent session, not a persistent Google conversation, and receives only the message you just typed. **Review each turn before sending.** Harness shows the model, workspace and exact prompt; declining sends nothing. Each permission request from Google's CLI needs a separate **Allow once** for that specific command, file read or edit. Unreviewable requests are denied; no permanent grants are issued. Google’s CLI runs outside the Harness sandbox and can use permissions already granted in its own settings without asking Harness. Review those settings before approving a turn. Activity is shown live and kept in the conversation. Cancel or turn the integration off to stop pending work; neither undoes completed actions nor signs you out of Google.
 
 ## Set up from the command line
 

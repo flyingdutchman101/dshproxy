@@ -413,8 +413,8 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         if (laneName !== from && current.lanes[laneName]) throw new Error(`There is already a lane called ${laneName}.`);
         // A lane may name a model that cannot serve right now (its rung then shows ✗); what it
         // may not name is a model the gateway does not know at all.
-        const offered = app.offeredModels(settings, activeAccounts(), state.readable, app.readDiscovery(state.home)).models.map((model) => model.id);
-        const known = (model) => !model.startsWith("lane-") && (Boolean(catalog.findModel(model)) || offered.includes(model));
+        const offeredIds = app.offeredModels(settings, activeAccounts(), state.readable, app.readDiscovery(state.home)).models.map((model) => model.id);
+        const known = (model) => !model.startsWith("lane-") && (Boolean(catalog.findModel(model)) || offeredIds.includes(model));
         const unknown = ladder.filter((model) => !known(model));
         if (unknown.length) throw new Error(`Not offered right now: ${unknown.join(", ")}.`);
         // The renamed lane keeps its place among the lanes.
@@ -422,7 +422,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         for (const [key, value] of Object.entries(current.lanes)) lanes[key === from ? laneName : key] = key === from ? [...ladder] : value;
         current.lanes = lanes;
         settingsFile.save(current, state.home);
-        Object.assign(settings.lanes, current.lanes);
+        settings.lanes = current.lanes;
         offered.at = 0;
         log(`lane ${from === laneName ? laneName : `${from} renamed to ${laneName}`}: ${ladder.join(" > ")}`);
         const result = await syncHarness(`lane ${laneName} changed`);

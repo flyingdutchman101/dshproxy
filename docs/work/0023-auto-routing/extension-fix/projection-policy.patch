@@ -1,0 +1,50 @@
+--- a/index.mjs
++++ b/index.mjs
+@@ -85,12 +85,16 @@
+     s.effect(() => () => { if (selectionSvc === s.subagentModelSelection) selectionSvc = null; });
+   });
+
+-  let policyHandle = null;
++  let policyMount = null;
+   ctx.inject(['sessionProjections'], (s) => {
++    const mount = policyMount = { handle: null };
+     const reg = s.sessionProjections.register(sessionPolicyProjection);
+-    reg.then(() => { policyHandle = reg; }).catch(() => {});
++    reg.then(handle => { if (policyMount === mount) mount.handle = handle; }).catch(() => {});
++    let disposed = false;
+     s.effect(() => () => {
+-      if (policyHandle === reg) policyHandle = null;
++      if (disposed) return;
++      disposed = true;
++      if (policyMount === mount) policyMount = null;
+       return reg();
+     });
+   });
+@@ -115,11 +119,11 @@
+   }
+
+   async function resolveAuto(roleName, signal, agent) {
+-    const sessionRoutes = agent?.session && policyHandle ? policyHandle.stateOf(agent.session) : undefined;
+-    const filterSpec = sessionRoutes !== undefined
+-      ? { sessionRoutes }
+-      : { profileSelection: () => selectionSvc?.current?.() };
+-    const [isAvailable, q] = await Promise.all([availabilityFor(filterSpec), quota({ signal })]);
++    const mount = policyMount;
++    const sessionRoutes = agent?.session && mount?.handle?.stateOf(agent.session);
++    if (!Array.isArray(sessionRoutes) || !sessionRoutes.length) throw new Error('Auto requires a recorded session policy');
++    const [isAvailable, q] = await Promise.all([availabilityFor({ sessionRoutes }), quota({ signal })]);
++    if (policyMount !== mount) throw new Error('Session policy changed during Auto selection');
+     signal?.throwIfAborted();
+     let avoidFamily = '';
+     if (roleName === 'reviewer') {
+@@ -131,7 +135,9 @@
+         quota: q,
+       });
+     }
+-    return chooseRoute(roleName, { isAvailable, quota: q, avoidFamily });
++    const pick = chooseRoute(roleName, { isAvailable, quota: q, avoidFamily });
++    if (!pick) throw new Error('No eligible route in session policy'); // Never inherit a different model.
++    return pick;
+   }
+
+   ctx.inject(['connection'], (scope) => {

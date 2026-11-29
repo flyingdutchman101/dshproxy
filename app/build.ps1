@@ -9,7 +9,7 @@ $app = $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "The .NET Framework 4 compiler was not found at $csc." }
 
-# The app icon (16-256 px). Personal use only: see app\icon\NOTICE.md.
+# The tracked, redistributable app icon (16-256 px); see app\icon\NOTICE.md.
 $icon = Join-Path $app 'icon\DSHProxy.ico'
 if (-not (Test-Path $icon)) { throw "The app icon was not found at $icon." }
 
@@ -34,11 +34,15 @@ namespace DSHProxy
 }
 "@
 
+$guardian = Join-Path $root 'DSHProxyAcpGuardian.exe'
+& $csc /nologo /target:exe /optimize+ /platform:anycpu "/out:$guardian" (Join-Path $app 'AcpGuardian.cs')
+if ($LASTEXITCODE -ne 0) { throw 'ACP guardian build failed.' }
+
 $out = Join-Path $root 'DSHProxy.exe'
 & $csc /nologo /target:winexe /optimize+ /platform:anycpu `
     "/out:$out" "/win32icon:$icon" `
     /reference:Accessibility.dll /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.Net.dll `
     @resources "/resource:$icon,app.ico" `
-    (Join-Path $app 'DSHProxyApp.cs') (Join-Path $app 'Skin.cs') (Join-Path $app 'BuildInfo.cs')
+    (Join-Path $app 'DSHProxyApp.cs') (Join-Path $app 'Skin.cs') (Join-Path $app 'WindowsLaneEditor.cs') (Join-Path $app 'WindowsApiCatalog.cs') (Join-Path $app 'BuildInfo.cs')
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 Write-Host "Built $out"

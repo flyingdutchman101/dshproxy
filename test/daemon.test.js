@@ -1393,6 +1393,24 @@ test("a request for a video entry is answered by the gateway itself and never fo
   assert.ok(fs.existsSync(path.join(g.home, "video-picker", "claims.log")));
 });
 
+test("a live rename replaces the lane in place and immediately routes its newly discovered rung", async (t) => {
+  const g = await startGateway(t);
+  fs.writeFileSync(path.join(g.home, "auth", "fixture.json"), JSON.stringify({ type: "codex" }));
+  const before = (await liveStatus(g.port)).lanes.map(({ name }) => name);
+  const id = "gpt-fixture-new";
+  require("../src/app").saveDiscovery(g.home, {
+    served: [{ id, owned_by: "openai" }], catalog: { codex: [{ id, context_length: 8192 }] }
+  });
+  const renamed = await control(g, "lanes/set", { previousName: "main", name: "primary", models: [id] }).done;
+  assert.equal(renamed.status, 200, renamed.text);
+  const lanes = (await liveStatus(g.port)).lanes;
+  assert.deepEqual(lanes.map(({ name }) => name), before.map((name) => name === "main" ? "primary" : name));
+  assert.equal(lanes.find(({ name }) => name === "primary").ladder[0].available, true);
+  const route = await call(g.port, { method: "POST", target: "/v1/chat/completions", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "lane-primary", messages: [{ role: "user", content: "fixture" }] }) }).done;
+  assert.equal(route.status, 200, route.text);
+  assert.equal(JSON.parse(g.backend.seen.at(-1).body).model, id);
+});
+
 // The Lanes page of the Mac app edits a lane in place (rename, reorder, add, remove). The route
 // for that lives here so the Windows app can use it too; nothing else changes.
 test("a control call sets one lane's ladder and name, and refuses what it cannot serve", async (t) => {

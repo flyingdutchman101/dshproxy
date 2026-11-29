@@ -1,0 +1,8 @@
+# Slices
+1. Gateway regression — synthetic upstream, real HTTP gateway; reproduce false account cooldown then repair it. `node --test test/gateway.test.js`.
+2. Selection policy — pure ordered ladders with trusted per-route metadata; verify inclusion, order and exhaustion with offline fixtures. `node --test test/auto-routing.test.js`.
+3. Isolated picker preview — native select, job and outage fixtures, keyboard and desktop/mobile checks. No server, persisted settings or inference.
+4. Verify transport/host integration seams before enabling live dispatch. Review the interaction and any missing host enforcement with the user, then wire only verified behavior. `npm test` and `npm run check` before handoff.
+5. With owner approval apply only the reviewed delegation patch, verify exact baseline and reverse applicability, then run the five extension regressions against the installed source without reloading.
+6. Isolated native tracer: exercise actual Harness turn/session shapes and require exact credential/account and spending authority independent of model allowlists. Only send canonical text, with no live network or credentials in tests. Reject unsupported conversations, routes, and failed authority proofs. No configured bindings, profile activation, or implicit metered opt-in.
+7. Connect a host-lifetime native question/attempt owner to the real picker; require an explicit exact offer and preserve cancellation and one shared budget. Verify subscriptions independently: if the underlying transport can rotate the account, silently charge overage or retry after submission, leave its route absent. Test only offline.

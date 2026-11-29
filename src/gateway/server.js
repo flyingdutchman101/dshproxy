@@ -166,10 +166,11 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     const account = accountOf(model);
     if (!account || accountCooling(model)) return;
     const now = Date.now();
-    const stamps = (accountStrikes.get(account) || []).filter((at) => now - at < ACCOUNT_STRIKE_WINDOW_MS);
-    stamps.push(now);
-    accountStrikes.set(account, stamps);
-    if (stamps.length >= ACCOUNT_STRIKE_LIMIT) {
+    const strikes = accountStrikes.get(account) || new Map();
+    for (const [id, at] of strikes) if (now - at >= ACCOUNT_STRIKE_WINDOW_MS) strikes.delete(id);
+    strikes.set(model, now);
+    accountStrikes.set(account, strikes);
+    if (strikes.size >= ACCOUNT_STRIKE_LIMIT) {
       accountCoolingUntil.set(account, now + ACCOUNT_COOLDOWN_MS);
       accountStrikes.delete(account);
       log(`account ${account} is rate-limiting: ${ACCOUNT_STRIKE_LIMIT} models answered 429, skipping it for ${ACCOUNT_COOLDOWN_MS / 1000}s`);
@@ -336,7 +337,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
       }
 
       const verdict = failover.report(model, code, upstreamRes.headers["retry-after"], text);
-      if (verdict.failover && route.lane) noteAccountStrike(model);
+      if (code === 429 && route.lane) noteAccountStrike(model);
       // The provider gave no time with its 429: look the model up in the usage
       // report. A lane does not wait for the answer; it only makes the model
       // sit out longer than the ten-minute guess.

@@ -13,12 +13,24 @@ if [[ ! -f "$root/bin/dshproxy.js" || ! -f "$root/package.json" ]]; then
   exit 1
 fi
 
-swift build -c release --package-path "$package"
-bin="$(swift build -c release --package-path "$package" --show-bin-path)"
+# Release assembly is driven by scripts/package-macos.py and only writes a fresh staged bundle.
+release=false
+args=(-c release --package-path "$package")
+if [[ $# == 3 && $1 == --stage-release && ($2 == arm64 || $2 == x86_64) && $3 == /*/DSHProxy.app && ! -e $3 && ! -L $3 ]]; then
+  release=true
+  app="$3"
+  args+=(--arch "$2" --product DSHProxyApp --disable-automatic-resolution)
+elif [[ $# != 0 ]]; then
+  echo 'Usage: build.sh (checkout build); use scripts/package-macos.py for release kits.' >&2; exit 2
+fi
+swift build "${args[@]}"
+bin="$(swift build "${args[@]}" --show-bin-path)"
 version="$(/usr/bin/plutil -extract version raw -o - "$root/package.json")"
 
-app="${root:?}/DSHProxy.app"
-rm -rf "$app"
+if ! $release; then
+  app="${root:?}/DSHProxy.app"
+  rm -rf "$app"
+fi
 mkdir -p "$app/Contents/MacOS"
 cp "$bin/DSHProxyApp" "$app/Contents/MacOS/DSHProxy"
 
@@ -46,13 +58,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
 	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
-	<key>DSHProxyCheckout</key>
-	<string>$(xml_escape "$root")</string>
+	$(if $release; then printf '%s' '<key>DSHProxyBundledRuntime</key><true/>'; else printf '<key>DSHProxyCheckout</key><string>%s</string>' "$(xml_escape "$root")"; fi)
 </dict>
 </plist>
 PLIST
 /usr/bin/plutil -lint "$app/Contents/Info.plist" >/dev/null
 
+# The packager copies the allowlisted runtime before sealing the final release.
+if $release; then /usr/bin/strip -S "$app/Contents/MacOS/DSHProxy"; exit 0; fi
 codesign --force -s - "$app"
 codesign --verify "$app"
 

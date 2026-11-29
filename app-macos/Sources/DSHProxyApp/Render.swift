@@ -105,6 +105,13 @@ enum Render {
         window("860-starting", size: CGSize(width: 860, height: 600)) { $0.gateway = .starting }
         let store = sampleStore()
         panel("sheet-add-account", AddAccountSheet(store: store))
+        // The sign-in result with a setup ending under it, and the setup question for a made-up plan.
+        let ended = sampleStore()
+        ended.antigravityEnding = AntigravityCLISetup.ending(stage: "sign-in-needed")
+        panel("sheet-antigravity-proxy-connected", AddAccountSheet(store: ended, step: .success(LoginProvider(key: "antigravity", label: "Antigravity"), "sample@example.com")))
+        if let plan = AntigravityCLIPlan.read(code: 0, stdout: sampleAntigravityPlan) {
+            panel("sheet-antigravity-consent", AntigravityConsentSheet(store: store, request: AntigravityConsentRequest(content: AntigravityCLIConsent(plan: plan), place: .accountsPage, answer: { _ in })))
+        }
         if let lanes = store.status?.lanes { panel("sheet-lane-editor", LaneEditorSheet(store: store, lanes: lanes)) }
         panel("sheet-apply-checklist", ApplyChecklistSheet(store: store, setup: store.harnessSetup!))
         if let a = store.limits?.accounts.first(where: { $0.resetsAvailable > 0 }) {
@@ -149,6 +156,8 @@ enum Render {
     static let sampleVideo = #"{"models":[{"model":"wan-3.0","enabled":true,"route":"krea","routes":["videorouter","kovapi","krea"]},{"model":"minimax-h3","enabled":true,"route":null,"routes":["kovapi","callirra","krea"]},{"model":"seedance-2.0","enabled":false,"route":null,"routes":["videorouter","kovapi","krea"]}]}"#
 
     static let sampleKeys = #"{"providers":[{"provider":"videorouter","label":"VideoRouter","variable":"VIDEOROUTER_API_KEY","routes":["videorouter"],"saved":true,"readable":true,"inEnvironment":false},{"provider":"kovapi","label":"KovAPI","variable":"KOVAPI_API_KEY","routes":["kovapi"],"saved":true,"readable":false,"inEnvironment":true},{"provider":"callirra","label":"Callirra","variable":"CALLIRRA_API_KEY","routes":["callirra"],"saved":false,"readable":false,"inEnvironment":false}]}"#
+
+    static let sampleAntigravityPlan = #"{"installed":false,"enabled":false,"executable":"/Users/sample/.local/bin/agy","install":{"version":"0.0.0","url":"https://example.com/sample/agy.tar.gz","bytes":123456789,"executable":"/Users/sample/.local/bin/agy"},"consent":"0000000000000000000000000000000000000000000000000000000000000000"}"#
 
     static let sampleBundle = #"{"harness":"found","harnessRunning":false,"profile":"desktop","profileExists":true,"bundle":"not-installed","folder":"/sample/integrations/dsh-video","linkedTo":null,"version":null,"canInstall":true,"canInstallAfterQuit":false,"reason":""}"#
 }

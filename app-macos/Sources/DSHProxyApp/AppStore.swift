@@ -100,6 +100,19 @@ final class AppStore: ObservableObject {
     @Published var inFlight = 0
     @Published var limits: LimitsReport?
     @Published var limitsState: LimitsState = .none
+    @Published var antigravityCLI: AntigravityCLIStatus?
+    @Published var antigravityBusy = false
+    @Published var antigravityNote = ""
+    /// Antigravity CLI setup (docs/work/0022-antigravity-first-run/contract.md): the question waiting for an
+    /// answer, the helper while it runs with the sentence for its current step, and how the last run ended.
+    @Published var antigravityConsent: AntigravityConsentRequest?
+    @Published var antigravitySetup: StreamingCommand?
+    @Published var antigravityProgress = ""
+    @Published var antigravityEnding: AntigravityCLIEnding?
+    /// The plan digest the person said yes to. Only the ending's own action offers it to a new run.
+    var antigravityApproved: String?
+    /// The views now on screen that can show the question (the sign-in sheet, the Accounts page).
+    var antigravityConsentPlaces: Set<AntigravityConsentRequest.Place> = []
     @Published var workspace: Workspace = .chat
     @Published var section: Section = .accounts
     @Published var sheet: SheetKind?
@@ -465,6 +478,13 @@ final class AppStore: ObservableObject {
         if kreaSignIn != nil {
             kreaSignIn?.cancel()
             for _ in 0..<50 where kreaSignIn != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        // An unanswered Antigravity CLI question is a no, and a running setup is ended with everything it
+        // started, so nothing is installed or signed in after quitting.
+        answerAntigravityConsent(false)
+        if antigravitySetup != nil {
+            antigravitySetup?.cancel()
+            for _ in 0..<50 where antigravitySetup != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
         }
         if let kit { _ = await kit.gateway.stop() }
         return true

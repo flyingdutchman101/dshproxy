@@ -885,6 +885,277 @@ await check("Antigravity CLI: offline, connected, and malformed replies") {
     try expect(parse(#"{"installed":true,"enabled":true,"models":[]}"#) == nil, "Incomplete reply must not confirm a connection")
 }
 
+// The setup rows of this check asserted `agy setup` without input (the helper's own system dialog). Contract
+// 0022 replaces that with the app's consent and `agy setup --progress`; those rows are now the "setup flow"
+// checks below (already enabled, unreadable plan, allow, cancel, retry). The refresh rows are unchanged.
+await check("Antigravity CLI: Refresh models runs agy connect and keeps a failure apart") {
+    let on = try JSONDecoder().decode(AntigravityCLIStatus.self, from: Data(#"{"installed":true,"enabled":true,"models":[],"executable":"/sample/agy"}"#.utf8))
+    for (reply, expected, enabled): (AntigravityCLIStatus?, [[String]], Bool?) in [
+        (on, [["agy", "connect"]], true),
+        (nil, [["agy", "connect"]], nil)
+    ] {
+        var commands: [[String]] = []
+        let result = await AntigravityCLISetup.refresh { args in
+            commands.append(args)
+            return reply
+        }
+        try expectEqual(commands, expected, "Commands sent to CLI")
+        try expectEqual(result?.enabled, enabled, "Preserve success and failure outcomes")
+    }
+}
+
+// Contract docs/work/0022-antigravity-first-run/contract.md: plan, status with stage, progress lines, the
+// consent, the sentences and the setup flow. Synthetic values only; no helper is started.
+let agyDigest = String(repeating: "ab", count: 32)
+let agyOtherDigest = String(repeating: "cd", count: 32)
+let agyInstallPlan = #"{"installed":false,"enabled":false,"executable":"/Users/sample/.local/bin/agy","install":{"version":"1.5.19","url":"https://example.com/agy/1.5.19/agy.tar.gz","bytes":123456789,"executable":"/Users/sample/.local/bin/agy"},"consent":"\#(agyDigest)"}"#
+func agyPresentPlan(enabled: Bool = false, consent: String = agyDigest) -> String {
+    #"{"installed":true,"enabled":\#(enabled),"executable":"/opt/homebrew/bin/agy","install":null,"consent":"\#(consent)"}"#
+}
+func agyStatus(_ stage: String?, enabled: Bool = false, detail: String? = nil) -> String {
+    #"{"installed":true,"executable":"/opt/homebrew/bin/agy","enabled":\#(enabled),"revision":null,"models":[{"id":"m1","name":"Model One"}]"#
+        + (stage.map { #","stage":"\#($0)""# } ?? "") + (detail.map { #","detail":"\#($0)""# } ?? "") + "}"
+}
+let agySteps = [
+    "2. Open Google's sign-in if you are not signed in. You sign in yourself; DSHProxy does not see your password.",
+    "3. Read your account's model list.",
+    "4. Send one short test message. This uses a little of your Google quota.",
+]
+let agyDidNotFinish = "Setup did not finish. Check status, then try again. Your proxy account is unchanged."
+
+await check("Antigravity CLI: plan with and without an install; strict shape; only exit 0 counts") {
+    let install = AntigravityCLIPlan.read(code: 0, stdout: agyInstallPlan + "\n")
+    try expect(install?.installed == false && install?.enabled == false && install?.executable == "/Users/sample/.local/bin/agy", "install plan fields")
+    try expectEqual(install?.install, AntigravityCLIPlan.Install(version: "1.5.19", url: "https://example.com/agy/1.5.19/agy.tar.gz", bytes: 123456789, executable: "/Users/sample/.local/bin/agy"), "install part")
+    try expectEqual(install?.consent, agyDigest, "digest")
+    let present = AntigravityCLIPlan.read(code: 0, stdout: agyPresentPlan(enabled: true))
+    try expect(present?.installed == true && present?.enabled == true && present?.executable == "/opt/homebrew/bin/agy" && present?.consent == agyDigest, "present plan fields")
+    try expect(present != nil && present?.install == nil, "install is null when a CLI is present")
+    for (what, text) in [
+        ("no install field", #"{"installed":true,"enabled":false,"executable":"/sample/agy","consent":"\#(agyDigest)"}"#),
+        ("no consent", #"{"installed":true,"enabled":false,"executable":"/sample/agy","install":null}"#),
+        ("consent that is not 64 hex digits", #"{"installed":true,"enabled":false,"executable":"/sample/agy","install":null,"consent":"yes"}"#),
+        ("no executable", #"{"installed":true,"enabled":false,"executable":null,"install":null,"consent":"\#(agyDigest)"}"#),
+        ("incomplete install", #"{"installed":false,"enabled":false,"executable":"/sample/agy","install":{"version":"1.5.19"},"consent":"\#(agyDigest)"}"#),
+        ("enabled that is not a boolean", #"{"installed":true,"enabled":"false","executable":"/sample/agy","install":null,"consent":"\#(agyDigest)"}"#),
+        ("not JSON", "DSHProxy: Usage"),
+        ("nothing", ""),
+    ] {
+        try expect(AntigravityCLIPlan.read(code: 0, stdout: text) == nil, "A plan with \(what) must not be shown")
+    }
+    try expect(AntigravityCLIPlan.read(code: 1, stdout: agyInstallPlan) == nil, "exit 1 is not a plan")
+    try expect(AntigravityCLIPlan.read(code: nil, stdout: agyInstallPlan) == nil, "a killed helper gave no plan")
+}
+
+await check("Antigravity CLI: status with stage and detail, an unknown stage, the last line of a run") {
+    func parse(_ json: String) -> AntigravityCLIStatus? {
+        try? JSONDecoder().decode(AntigravityCLIStatus.self, from: Data(json.utf8))
+    }
+    let verify = parse(agyStatus("verification-needed", detail: "Verify your account"))
+    try expectEqual(verify?.stage, "verification-needed", "stage")
+    try expectEqual(verify?.detail, "Verify your account", "detail")
+    try expect(verify?.enabled == false && verify?.installed == true && verify?.executable == "/opt/homebrew/bin/agy" && verify?.models.first?.id == "m1", "existing fields")
+    let ready = parse(agyStatus("ready", enabled: true))
+    try expect(ready?.stage == "ready" && ready?.detail == nil && ready?.enabled == true, "ready without detail")
+    let plain = parse(agyStatus(nil))
+    try expect(plain != nil && plain?.stage == nil && plain?.detail == nil, "status and connect replies have no stage")
+    let unknown = parse(agyStatus("harness-restart-needed", enabled: true))
+    try expectEqual(unknown?.stage, "harness-restart-needed", "an unknown stage decodes")
+    try expectEqual(AntigravityCLISetup.ending(stage: unknown?.stage, detail: unknown?.detail).sentence, agyDidNotFinish, "and is treated as did not finish")
+    try expect(parse(#"{"installed":true,"enabled":true,"models":[],"stage":"ready"}"#) == nil, "A stage does not excuse a missing field")
+    try expect(parse(#"{"installed":true,"enabled":true,"models":[],"executable":null,"stage":7}"#) == nil, "A stage that is not text is not a status")
+
+    let run = #"{"progress":"checking"}"# + "\n" + #"{"progress":"signing-in"}"# + "\n" + agyStatus("sign-in-needed") + "\n"
+    try expectEqual(AntigravityCLIStatus.read(code: 0, stdout: run)?.stage, "sign-in-needed", "last line of a run")
+    try expectEqual(AntigravityCLIStatus.read(code: 0, stdout: agyStatus("ready", enabled: true))?.enabled, true, "no line break at the end")
+    try expect(AntigravityCLIStatus.read(code: 1, stdout: run) == nil, "non-zero exit")
+    try expect(AntigravityCLIStatus.read(code: nil, stdout: run) == nil, "killed")
+    try expect(AntigravityCLIStatus.read(code: 0, stdout: agyStatus("ready") + "\n" + #"{"progress":"testing"}"# + "\n") == nil, "last line is not a status")
+    try expect(AntigravityCLIStatus.read(code: 0, stdout: "") == nil && AntigravityCLIStatus.read(code: 0, stdout: "\n\n") == nil, "nothing")
+}
+
+await check("Antigravity CLI: the consent is built from the plan alone, for both plan shapes") {
+    guard let install = AntigravityCLIPlan.read(code: 0, stdout: agyInstallPlan), let present = AntigravityCLIPlan.read(code: 0, stdout: agyPresentPlan()) else {
+        throw CheckFailure(description: "plans did not decode")
+    }
+    let fresh = AntigravityCLIConsent(plan: install)
+    try expectEqual(fresh.title, "Set up Google Antigravity CLI?", "title")
+    try expectEqual(fresh.steps.first, AntigravityCLIConsent.Step(text: "Download and install Google Antigravity CLI 1.5.19", details: [
+        "Source: https://example.com/agy/1.5.19/agy.tar.gz", "Download size: 123456789 bytes", "Install at: /Users/sample/.local/bin/agy"]), "install step")
+    try expectEqual(fresh.message, ([
+        "1. Download and install Google Antigravity CLI 1.5.19",
+        "   Source: https://example.com/agy/1.5.19/agy.tar.gz",
+        "   Download size: 123456789 bytes",
+        "   Install at: /Users/sample/.local/bin/agy",
+    ] + agySteps).joined(separator: "\n"), "numbered steps with an install")
+    let existing = AntigravityCLIConsent(plan: present)
+    try expectEqual(existing.title, "Set up Google Antigravity CLI?", "same title")
+    try expectEqual(existing.message, ([
+        "1. Use the Google Antigravity CLI already installed",
+        "   Program: /opt/homebrew/bin/agy",
+    ] + agySteps).joined(separator: "\n"), "numbered steps without an install")
+    try expectEqual(existing.steps.map(\.details.count), [1, 0, 0, 0], "only the first step has detail lines")
+    for consent in [fresh, existing] {
+        try expectEqual(consent.cancel, "Cancel", "the default and Escape button")
+        try expectEqual(consent.confirm, "Set up", "the other button")
+        try expectEqual(consent.digest, agyDigest, "the digest the answer is for")
+    }
+}
+
+await check("Antigravity CLI: every progress and stage sentence and its one action") {
+    for (value, sentence): (String, String?) in [
+        ("installing", "Downloading and installing Google's CLI\u{2026}"),
+        ("checking", "Checking the CLI\u{2026}"),
+        ("signing-in", "Waiting for you to sign in to Google in your browser\u{2026}"),
+        ("testing", "Sending a test message\u{2026}"),
+        ("something-new", nil),
+    ] {
+        try expectEqual(AntigravityCLISetup.progressSentence(value), sentence, "progress \(value)")
+        let line = AntigravityCLIProgressLine(line: #"{"progress":"\#(value)"}"#)
+        try expectEqual(line?.progress, value, "progress line \(value)")
+        try expectEqual(line?.sentence, sentence, "sentence of line \(value)")
+    }
+    for other in [agyStatus("ready"), #"{"progress":7}"#, #"["progress"]"#, "Downloading", ""] {
+        try expect(AntigravityCLIProgressLine(line: other) == nil, "Not a progress line: \(other)")
+    }
+
+    for (stage, detail, sentence, label): (String?, String?, String, String) in [
+        ("ready", nil, "Antigravity CLI is ready. In Harness, choose Antigravity CLI (DSHProxy) in the model picker.", "Done"),
+        ("test-failed", "I cannot help with that", "Connected, but Google did not answer the test message as expected: \u{201C}I cannot help with that\u{201D}. Try a message in Harness.", "Done"),
+        ("test-failed", nil, "Connected, but Google did not answer the test message as expected. Try a message in Harness.", "Done"),
+        ("test-failed", "", "Connected, but Google did not answer the test message as expected. Try a message in Harness.", "Done"),
+        ("plugin-missing", nil, "Connected, but Harness does not have the DSHProxy plugin yet. Install it on the DeepSeek Harness tab, then restart Harness.", "Done"),
+        ("declined", nil, "Antigravity CLI was not set up. Your proxy account is unchanged.", "Set up\u{2026}"),
+        ("changed", nil, "Something changed while setup was starting. Try again.", "Try again"),
+        ("busy", nil, "Another Antigravity CLI setup is already running.", "Done"),
+        ("install-failed", nil, "Google's CLI could not be downloaded or installed. Check your connection and try again.", "Try again"),
+        ("repair-needed", nil, "The agy program already on this computer could not be verified. Reinstall Google Antigravity CLI, then try again.", "Try again"),
+        ("sign-in-needed", "The sign-in window was closed", "Google sign-in did not finish. Try again and complete the sign-in in your browser.", "Try again"),
+        ("verification-needed", "Verify your account", "Google needs you to verify your account before it will answer. Open Terminal, run agy, follow \u{201C}Verify your account\u{201D}, then check again.", "Check again"),
+        ("no-models", nil, "Google's CLI is installed but could not list your account's models. Try again.", "Try again"),
+        (nil, nil, agyDidNotFinish, "Try again"),
+        ("sign-in-cancelled", "a detail", agyDidNotFinish, "Try again"),
+        ("", nil, agyDidNotFinish, "Try again"),
+    ] {
+        let ending = AntigravityCLISetup.ending(stage: stage, detail: detail)
+        try expectEqual(ending.sentence, sentence, "sentence for \(stage ?? "no stage")")
+        try expectEqual(ending.action.label, label, "action for \(stage ?? "no stage")")
+    }
+    try expectEqual(["ready", "test-failed", "plugin-missing", "busy"].map { AntigravityCLISetup.ending(stage: $0).action }, [.done, .done, .done, .done], "Done ends there")
+    try expectEqual(["declined", "changed", "verification-needed", nil].map { AntigravityCLISetup.ending(stage: $0).action.startsSetup }, [true, true, true, true], "every other action starts setup again")
+    try expectEqual(AntigravityCLIEnding.Action.done.startsSetup, false, "Done starts nothing")
+}
+
+/// One run of the setup flow against scripted answers: what was run (arguments and standard input), what the
+/// person was asked, and the progress sentences that arrived.
+struct AgyFlowRun {
+    let outcome: AntigravityCLISetupOutcome
+    let commands: [[String]]
+    let inputs: [String?]
+    let asked: [AntigravityCLIConsent]
+    let progress: [String]
+}
+
+@MainActor func agyFlow(approved: String? = nil, plan: (code: Int32?, stdout: String)?, setup: (code: Int32?, stdout: String)? = nil,
+                        lines: [String] = [], allow: Bool) async -> AgyFlowRun {
+    var commands: [[String]] = []
+    var inputs: [String?] = []
+    var asked: [AntigravityCLIConsent] = []
+    var progress: [String] = []
+    let outcome = await AntigravityCLISetup.run(approved: approved, command: { arguments, input, onLine in
+        commands.append(arguments)
+        inputs.append(input)
+        if arguments == ["agy", "plan"] { return plan }
+        lines.forEach(onLine)
+        return setup
+    }, ask: { consent in
+        asked.append(consent)
+        return allow
+    }, progress: { progress.append($0) })
+    return AgyFlowRun(outcome: outcome, commands: commands, inputs: inputs, asked: asked, progress: progress)
+}
+
+await check("Antigravity CLI setup flow: an enabled plan stops without asking; an unreadable plan runs nothing more") {
+    let enabled = await agyFlow(plan: (0, agyPresentPlan(enabled: true)), setup: (0, agyStatus("ready", enabled: true)), allow: true)
+    try expectEqual(enabled.commands, [["agy", "plan"]], "only the plan is read")
+    try expectEqual(enabled.inputs, [nil], "the plan gets no standard input")
+    try expectEqual(enabled.asked.count, 0, "nobody is asked")
+    try expect(enabled.outcome.ending == nil && enabled.outcome.status == nil && enabled.outcome.approved == nil, "nothing to say, nothing remembered")
+
+    for plan: (code: Int32?, stdout: String)? in [nil, (0, ""), (0, "garbage"), (1, agyPresentPlan()), (nil, agyPresentPlan())] {
+        let unreadable = await agyFlow(plan: plan, setup: (0, agyStatus("ready", enabled: true)), allow: true)
+        try expectEqual(unreadable.commands, [["agy", "plan"]], "no setup without a plan")
+        try expectEqual(unreadable.asked.count, 0, "no question without a plan")
+        try expectEqual(unreadable.outcome.ending?.sentence, agyDidNotFinish, "did not finish")
+        try expect(unreadable.outcome.status == nil, "no status")
+    }
+}
+
+await check("Antigravity CLI setup flow: Cancel runs nothing; Set up sends the digest on standard input only") {
+    let cancelled = await agyFlow(plan: (0, agyInstallPlan), setup: (0, agyStatus("ready", enabled: true)), allow: false)
+    try expectEqual(cancelled.commands, [["agy", "plan"]], "nothing is run after Cancel")
+    try expectEqual(cancelled.asked.map(\.message), [AntigravityCLIConsent(plan: AntigravityCLIPlan.read(code: 0, stdout: agyInstallPlan)!).message], "asked once, with the plan's own steps")
+    try expectEqual(cancelled.outcome.ending, AntigravityCLISetup.ending(stage: "declined"), "the declined sentence and Set up\u{2026}")
+    try expect(cancelled.outcome.status == nil && cancelled.outcome.approved == nil, "no status, no answer to reuse")
+
+    let lines = [#"{"progress":"installing"}"#, #"{"progress":"checking"}"#, #"{"progress":"later-addition"}"#, "not json", #"{"progress":"signing-in"}"#, #"{"progress":"testing"}"#, agyStatus("ready", enabled: true)]
+    let allowed = await agyFlow(plan: (0, agyInstallPlan), setup: (0, lines.joined(separator: "\n") + "\n"), lines: lines, allow: true)
+    try expectEqual(allowed.commands, [["agy", "plan"], ["agy", "setup", "--progress"]], "exact arguments")
+    try expectEqual(allowed.inputs, [nil, #"{"consent":"\#(agyDigest)"}"#], "exact standard input")
+    try expect(!allowed.commands.joined().contains { $0.contains(agyDigest) || $0.lowercased().contains("consent") || $0.lowercased().contains("yes") }, "No argument grants consent")
+    try expectEqual(allowed.asked.count, 1, "asked once")
+    try expectEqual(allowed.progress, ["Downloading and installing Google's CLI\u{2026}", "Checking the CLI\u{2026}", "Waiting for you to sign in to Google in your browser\u{2026}", "Sending a test message\u{2026}"], "progress sentences, in order")
+    try expect(allowed.outcome.status?.enabled == true && allowed.outcome.status?.stage == "ready" && allowed.outcome.status?.models.first?.name == "Model One", "the final status")
+    try expectEqual(allowed.outcome.ending, AntigravityCLISetup.ending(stage: "ready"), "ready and Done")
+    try expectEqual(allowed.outcome.approved, agyDigest, "the answer belongs to this digest")
+    try expectEqual(AntigravityCLISetup.setupArguments, ["agy", "setup", "--progress"], "setup arguments")
+    try expectEqual(AntigravityCLISetup.input(consent: agyDigest), #"{"consent":"\#(agyDigest)"}"#, "setup input")
+    try expect(AntigravityCLISetup.setupTimeout >= 30 * 60, "At least 30 minutes for setup")
+
+    let stage = await agyFlow(plan: (0, agyPresentPlan()), setup: (0, agyStatus("test-failed", enabled: true, detail: "Odd reply") + "\n"), allow: true)
+    try expectEqual(stage.outcome.ending?.sentence, "Connected, but Google did not answer the test message as expected: \u{201C}Odd reply\u{201D}. Try a message in Harness.", "stage and detail reach the sentence")
+}
+
+await check("Antigravity CLI setup flow: a retry reuses the answer for the same digest only") {
+    let same = await agyFlow(approved: agyDigest, plan: (0, agyPresentPlan()), setup: (0, agyStatus("sign-in-needed") + "\n"), allow: false)
+    try expectEqual(same.asked.count, 0, "same digest: not asked again")
+    try expectEqual(same.commands, [["agy", "plan"], ["agy", "setup", "--progress"]], "a fresh plan first, then setup")
+    try expectEqual(same.inputs, [nil, #"{"consent":"\#(agyDigest)"}"#], "the same digest is sent")
+    try expectEqual(same.outcome.ending, AntigravityCLISetup.ending(stage: "sign-in-needed"), "its ending")
+    try expectEqual(same.outcome.approved, agyDigest, "still answered")
+
+    let changedNo = await agyFlow(approved: agyDigest, plan: (0, agyPresentPlan(consent: agyOtherDigest)), setup: (0, agyStatus("ready", enabled: true)), allow: false)
+    try expectEqual(changedNo.asked.map(\.digest), [agyOtherDigest], "changed digest: asked again, for the new plan")
+    try expectEqual(changedNo.commands, [["agy", "plan"]], "and Cancel runs nothing")
+    try expectEqual(changedNo.outcome.ending, AntigravityCLISetup.ending(stage: "declined"), "declined")
+    try expect(changedNo.outcome.approved == nil, "the earlier answer is not kept after Cancel")
+
+    let changedYes = await agyFlow(approved: agyDigest, plan: (0, agyPresentPlan(consent: agyOtherDigest)), setup: (0, agyStatus("ready", enabled: true)), allow: true)
+    try expectEqual(changedYes.asked.count, 1, "changed digest: asked again")
+    try expectEqual(changedYes.inputs, [nil, #"{"consent":"\#(agyOtherDigest)"}"#], "only the newly answered digest is sent")
+    try expectEqual(changedYes.outcome.approved, agyOtherDigest, "the new answer")
+
+    let enabled = await agyFlow(approved: agyDigest, plan: (0, agyPresentPlan(enabled: true)), setup: (0, agyStatus("ready", enabled: true)), allow: true)
+    try expectEqual(enabled.commands, [["agy", "plan"]], "an earlier answer does not run setup on an enabled CLI")
+}
+
+await check("Antigravity CLI setup flow: a helper that returns nothing, fails or is ended did not finish") {
+    for setup: (code: Int32?, stdout: String)? in [nil, (0, ""), (0, #"{"progress":"checking"}"# + "\n"), (1, agyStatus("ready", enabled: true)), (nil, agyStatus("ready", enabled: true)), (0, "DSHProxy: Usage")] {
+        let run = await agyFlow(plan: (0, agyPresentPlan()), setup: setup, lines: [#"{"progress":"checking"}"#], allow: true)
+        try expectEqual(run.commands, [["agy", "plan"], ["agy", "setup", "--progress"]], "setup was started once")
+        try expect(run.outcome.status == nil, "no status is taken from an unfinished run")
+        try expectEqual(run.outcome.ending?.sentence, agyDidNotFinish, "did not finish")
+        try expectEqual(run.outcome.ending?.action.label, "Try again", "Try again")
+        try expectEqual(run.outcome.approved, agyDigest, "the answer stays valid for the same plan")
+        try expectEqual(run.progress, ["Checking the CLI\u{2026}"], "progress was still shown")
+    }
+    let noStage = await agyFlow(plan: (0, agyPresentPlan()), setup: (0, agyStatus(nil, enabled: true)), allow: true)
+    try expectEqual(noStage.outcome.ending?.sentence, agyDidNotFinish, "a status without a stage did not finish")
+    let unknown = await agyFlow(plan: (0, agyPresentPlan()), setup: (0, agyStatus("harness-restart-needed", enabled: true)), allow: true)
+    try expectEqual(unknown.outcome.ending?.sentence, agyDidNotFinish, "an unknown stage did not finish")
+    try expectEqual(unknown.outcome.status?.enabled, true, "its status is still the helper's")
+}
+
 await check("Provider picker: strict independent boolean state and voice entry identity") {
     try expect(ProviderPickerState.decode("{\"enabled\":true}")?.enabled == true, "enabled state")
     try expect(ProviderPickerState.decode("{\"enabled\":false}")?.enabled == false, "disabled state")
@@ -1069,6 +1340,18 @@ await check("Mapping: Krea helper status, consent address checks, how a sign-in 
     try expectEqual(Krea.ended(exitCode: nil, errors: ""), .failed, "no exit code")
     try expectEqual(Krea.message(.signedIn), "Signed in to Krea.", "message")
     try expectEqual(Krea.message(.refused), "Krea sign-in did not complete (KREA_REFUSED): it was refused or closed in the browser, took longer than three minutes, or Krea could not be reached.", "refused message")
+}
+
+await check("Locations: release runtime follows the bundle, never falls back to another checkout") {
+    let base = try temporaryFolder("release")
+    let runtime = base.appendingPathComponent("Moved App.app/Contents/Resources/runtime")
+    let other = base.appendingPathComponent("different checkout")
+    for dir in [runtime, other] { try write("", to: dir.appendingPathComponent("bin/dshproxy.js")) }
+    let env = ["DSHPROXY_CHECKOUT": other.path, "PATH": URL(fileURLWithPath: nodePath).deletingLastPathComponent().path]
+    let found = try Locations.find(environment: env, recordedCheckout: other.path, bundledRuntime: runtime, homeDirectory: base)
+    try expectEqual(found.checkout.path, runtime.path, "bundled route beats environment and recorded path")
+    let missing = findError { try Locations.find(environment: env, recordedCheckout: other.path, bundledRuntime: base, homeDirectory: base) }
+    try expectEqual(missing, "The bundled DSHProxy runtime is missing. Replace the app with a fresh release kit.", "no checkout fallback")
 }
 
 // MARK: - End

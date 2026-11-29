@@ -25,9 +25,22 @@ enum SingleInstance {
 enum Main {
     static var delegate: AppDelegate?
 
+    static func resolveLocations() throws -> Locations {
+        let bundled = Bundle.main.object(forInfoDictionaryKey: "DSHProxyBundledRuntime") as? Bool == true
+        return try Locations.find(environment: ProcessInfo.processInfo.environment,
+                                  recordedCheckout: Bundle.main.object(forInfoDictionaryKey: "DSHProxyCheckout") as? String,
+                                  bundledRuntime: bundled ? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/runtime") : nil,
+                                  homeDirectory: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
     @MainActor
     static func main() {
         let args = CommandLine.arguments
+        // Offline release verification: same resolver as production, no AppKit, IPC or gateway startup.
+        if Array(args.dropFirst()) == ["--print-runtime"] {
+            do { print(try resolveLocations().checkout.path); exit(0) }
+            catch { FileHandle.standardError.write(Data("\(error)\n".utf8)); exit(1) }
+        }
         if let i = args.firstIndex(of: "--render"), i + 1 < args.count {
             exit(Render.run(outDir: args[i + 1]))
         }
@@ -40,9 +53,7 @@ enum Main {
         let app = NSApplication.shared
         let locations: Locations
         do {
-            locations = try Locations.find(environment: ProcessInfo.processInfo.environment,
-                                           recordedCheckout: Bundle.main.object(forInfoDictionaryKey: "DSHProxyCheckout") as? String,
-                                           homeDirectory: FileManager.default.homeDirectoryForCurrentUser)
+            locations = try resolveLocations()
         } catch {
             app.setActivationPolicy(.accessory)
             let alert = NSAlert()

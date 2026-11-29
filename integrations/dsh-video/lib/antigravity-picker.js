@@ -3,15 +3,36 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+
 import { randomUUID } from 'node:crypto'
 
 const route = 'antigravity-cli'
 const require = createRequire(import.meta.url)
 const retry = Object.freeze({mode:'normal', maxRetries:0, retryableCodes:['RATE_LIMIT'], initialDelayMs:1000, maxDelayMs:1000, jitterRatio:0})
+// Harness will not switch a session to a model without a declared capacity.
+// Google's ACP catalog reports none, and this route forwards only the current
+// human prompt (never DSH history), so the figure is not a model fact: it only
+// decides when Harness summarizes local history before a switch. Keep it high
+// so switching here does not discard history that is never sent to the CLI.
+const CONTEXT_WINDOW = 1_000_000
 
+// Why a started turn ended without finishing, by the reason the DSHProxy client
+// reports. Fixed sentences only: the underlying error text is never shown.
+const TURN_FAILURES = new Map([
+  ['silent','Antigravity CLI stopped reporting for a long time, so the turn was ended. Work it already did stays; send a follow-up to continue.'],
+  ['timeout','Antigravity CLI did not answer in time. Try again.'],
+  ['limit','Antigravity CLI sent more data or more actions than DSHProxy accepts in one turn, so the turn was ended. Work it already did stays; ask for the task in smaller parts.'],
+  ['stopped','Antigravity CLI ended the turn early without finishing. Send a follow-up to continue.'],
+  ['revoked','The turn was ended because this session or the Antigravity CLI connection no longer allows it. Check that the integration is on and the session still has full access with plan mode off.'],
+])
 class Refusal extends Error {}
-const refuse = message => { throw new Refusal(message) }
-const passive = new Set(['time-context','runtime-context','agent-instructions','working-directory','model-selection','tool-registry'])
+const refuse = (message,code) => { throw Object.assign(new Refusal(message),{code}) }
+export function hostRefusalCode(error) { return error instanceof Refusal ? error.code : undefined }
+// Host-written context that shares the user role and is never forwarded. The
+// installed Harness adds skill-catalog to a session's first step, user-approval
+// after an approval-policy change and plan-mode after leaving plan mode, so a
+// plain first message was refused without them. Anything else stays refused.
+const passive = new Set(['time-context','runtime-context','agent-instructions','working-directory','model-selection','tool-registry','skill-catalog','user-approval','plan-mode'])
 
 // Provenance is the active committed turn, never a prompt prefix or a caller-
 // supplied cwd. Do not recover a previous human request for a schedule/goal.
@@ -23,7 +44,8 @@ function humanTurn(ctx, options) {
       agent.session.header.delegationDepth > 0 || agent.session.header.parentSession !== undefined) {
     refuse('Antigravity CLI is available only in a direct human session.')
   }
-  // agy is a host process; never use human confirmation as a sandbox escalation.
+  // agy is a host process the DSH sandbox cannot confine: only a session that
+  // already has full access may start it.
   unrestricted(ctx,agent)
   const inputs = []
   let start
@@ -34,6 +56,10 @@ function humanTurn(ctx, options) {
     if (event?.type !== 'user/message') continue
     const m = event.data
     if (passive.has(m.source?.kind)) continue
+    // Name the blocker: a generic refusal hid the cause of the first live failure.
+    if (typeof m.source?.kind === 'string' && m.source.kind !== 'user' && /^[a-z0-9-]{1,40}$/.test(m.source.kind)) {
+      refuse(`Antigravity CLI only takes a message you typed. This step also contains an automated "${m.source.kind}" message; send your message again on its own.`)
+    }
     if (m.source?.kind !== 'user' || typeof m.source.rpcId !== 'string' || !m.source.rpcId ||
         !options.messages.some(input => input.role === 'user' && input.id === m.id) ||
         !m.content.every(block => block.type === 'text')) refuse('Antigravity CLI requires a direct, text-only human prompt.')
@@ -46,14 +72,15 @@ function humanTurn(ctx, options) {
   return {agent,cwd,text,start}
 }
 
-export function unrestricted(ctx,agent) {
+// Setup uses its own operating-system consent; model turns always require Ask.
+export function unrestricted(ctx,agent,{interactive=true}={}) {
   const plan = ctx.get('planMode')?.get(agent)
-  if (plan?.active || plan?.pending) refuse('Antigravity CLI cannot run while DSH plan mode is active or requested.')
-  if (ctx.get('approval')?.effectivePolicy(agent.session) !== 'ask') {
-    refuse('Antigravity CLI needs interactive approvals enabled in this session.')
+  if (plan?.active || plan?.pending) refuse('Antigravity CLI cannot run while DSH plan mode is active or requested.','HOST_PLAN_MODE')
+  if (interactive && ctx.get('approval')?.effectivePolicy(agent.session) !== 'ask') {
+    refuse('Antigravity CLI needs interactive approvals enabled in this session.','HOST_ASK_REQUIRED')
   }
   if (ctx.get('sandboxPolicy')?.resolve({session:agent.session})?.mode !== 'danger-full-access') {
-    refuse('Antigravity CLI needs an existing full-access DSH session; this turn cannot escalate sandbox permissions.')
+    refuse('Antigravity CLI needs an existing full-access DSH session; this turn cannot escalate sandbox permissions.','HOST_FULL_ACCESS_REQUIRED')
   }
 }
 
@@ -105,6 +132,11 @@ async function* streamTurn(ctx, home, provider, options, resolveAccountModel, li
     signal.throwIfAborted()
     unrestricted(ctx,agent)
     let pending = [], done = false, failed = false, final
+    // The CLI's own narration and tool steps, shown in a collapsed reasoning
+    // block while the turn runs (Harness keeps it and shows it live).
+    const activity = []
+    const plain = t => typeof t === 'string' ? t.replace(/[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu,' ').replace(/[ \t]+/g,' ').trim().slice(0,200) : ''
+    const describe = a => a.type === 'thought' ? `${plain(a.text)}\n` : `\n\u25b8 ${a.status === 'completed' ? 'Finished' : a.status === 'failed' ? 'Failed' : 'Running'}: ${plain(a.title) || 'a step'}\n`
     const work = provider().turn({home,modelId:model.id,expectedRevision:revision,text,cwd,signal,
       onPermission:async request => {
         // Permanent grants and provider-authored action labels are never choices.
@@ -116,26 +148,36 @@ async function* streamTurn(ctx, home, provider, options, resolveAccountModel, li
           return await confirm(ctx,agent,signal,'Allow this Antigravity CLI action once?',`${scope}\nAction title (from CLI):\n${fenced(request.title)}\nAction details (untrusted CLI text):\n${fenced(request.summary)}`) ? once[0].optionId : null
         } catch { return null }
       },
+
+      onActivity:a => { if (!signal.aborted && a && (a.type === 'thought' || a.type === 'tool')) { activity.push(describe(a)); wake?.() } },
       onText:delta => { if (!signal.aborted && typeof delta === 'string' && delta) { pending.push(delta); wake?.() } },
     })
-    Promise.resolve(work).then(value => { final = value }, () => { failed = true }).finally(() => { done = true; wake?.() })
+    Promise.resolve(work).then(value => { final = value }, error => { failed = typeof error?.reason === 'string' ? error.reason : true }).finally(() => { done = true; wake?.() })
     yield {type:'block-start',index:0,blockType:'text'}
-    let textOut = ''
+    let textOut = '', activityText = '', activityOpen = false
     while (true) {
       signal.throwIfAborted()
+      if (activity.length) {
+        if (!activityOpen) { activityOpen = true; yield {type:'block-start',index:1,blockType:'reasoning'} }
+        for (const piece of activity.splice(0)) { signal.throwIfAborted(); if (activityText.length > 200_000) break; activityText += piece; yield {type:'reasoning-delta',index:1,text:piece} }
+      }
       const batch = pending; pending = []
       for (const text of batch) { signal.throwIfAborted(); textOut += text; yield {type:'text-delta',index:0,text} }
       signal.throwIfAborted()
-      if (done && !pending.length) break
-      if (!pending.length) await new Promise(resolve => { wake = resolve })
+      if (done && !pending.length && !activity.length) break
+      if (!pending.length && !activity.length) await new Promise(resolve => { wake = resolve })
     }
-    if (failed) refuse('Antigravity CLI did not complete the requested turn. Check its local connection before trying again.')
+    if (failed) refuse(TURN_FAILURES.get(failed) ?? 'Antigravity CLI did not complete the requested turn. Check that agy still works in a terminal, then try again.')
     if (!textOut && typeof final === 'string' && final) { textOut = final; yield {type:'text-delta',index:0,text:final} }
+    if (activityOpen) yield {type:'block-end',index:1,block:{type:'reasoning',text:activityText}}
+    // Google lists models for an account it will not serve yet; the CLI then
+    // answers with only this notice (first live run, 28 Nov 2026).
+    if (/^\W*verification required\W*$/i.test(textOut)) refuse('Google needs you to verify your account before it will answer. Run agy in a terminal and follow “Verify your account”, then send your message again.')
     yield {type:'block-end',index:0,block:{type:'text',text:textOut}}
     yield {type:'finish',reason:{kind:'stop'}}
   } catch (error) {
     yield {type:'finish',reason:signal.aborted ? {kind:'aborted',failure:{code:'ABORTED',message:'Antigravity CLI turn cancelled.'}} :
-      {kind:'error',failure:{code:'UNKNOWN',message:error instanceof Refusal ? error.message : 'Antigravity CLI turn could not be authorized or completed.'}}}
+      {kind:'error',failure:{code:'UNKNOWN',message:error instanceof Refusal ? error.message : 'Antigravity CLI turn could not be completed.'}}}
   } finally { owner.abort(); unsubscribe?.(); signal.removeEventListener('abort',aborted) }
 }
 
@@ -146,7 +188,7 @@ export function registerAntigravity(ctx, root, home) {
   const consumed = new WeakMap()
   const account = () => fs.existsSync(modulePath) ? provider().status({home}) : {}
   const catalog = state => state.installed && state.enabled && typeof state.revision === 'string' && state.revision
-    ? state.models.map(({id,name}) => ({provider:route, id, name})) : []
+    ? state.models.map(({id,name}) => ({provider:route, id, name, context:{contextWindow:CONTEXT_WINDOW}})) : []
   const resolveAccountModel = (providerId,id,signal) => {
     signal?.throwIfAborted()
     const state = account(), model = providerId === route && catalog(state).find(model => model.id === id)

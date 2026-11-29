@@ -539,6 +539,9 @@ namespace DSHProxy
         private bool busy;
 
         public string SignedInAs;
+        // The dialog can add several accounts before closing. Remember only
+        // completed Antigravity sign-ins, never the last provider selected.
+        public bool AddedAntigravity { get; private set; }
 
         // The services the gateway can sign in to, used when the status has not
         // been read yet.
@@ -784,6 +787,7 @@ namespace DSHProxy
         private void ShowSuccess(string account)
         {
             SignedInAs = account.Length > 0 ? account : sessionLabel;
+            if (sessionKey == "antigravity") AddedAntigravity = true;
             var done = Skin.Primary(new PillButton { Text = "Done", Width = 96, Height = 32, DialogResult = DialogResult.OK });
             var another = new PillButton { Text = "Add another", Width = 116, Height = 32 };
             another.Click += (s, e) => ShowChoices();
@@ -812,7 +816,7 @@ namespace DSHProxy
         }
     }
 
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
         private readonly Cli cli;
         private readonly GatewayControl control;
@@ -1319,7 +1323,7 @@ namespace DSHProxy
             var authFolder = new PillButton { Text = "Open credentials folder", AutoSize = true };
             authFolder.Click += (s, e) => OpenFolder("auth");
             var antigravityCli = new PillButton { Text = "Antigravity CLI...", AutoSize = true };
-            antigravityCli.Click += (s, e) => ShowAntigravityCli();
+            antigravityCli.Click += (s, e) => ShowAntigravityCli(false);
             tabs.TabPages.Add(Page("Accounts", accountsPanel,
                 Note("Subscription accounts and how much of each limit is left. Bars turn amber below 30% and red below 10%."),
                 Row(addAccount, refreshLimits, antigravityCli, authFolder, limitsNote)));
@@ -1354,8 +1358,10 @@ namespace DSHProxy
             lanesList.Dock = DockStyle.Fill;
             lanesList.Font = Theme.Ui(9.5f);
             lanesList.SmallImageList = new ImageList { ImageSize = new Size(1, 34) };
-            var editLanes = new PillButton { Text = "Edit lanes (settings.json)", AutoSize = true };
-            editLanes.Click += (s, e) => EditSettings();
+            var editLanes = new PillButton { Text = "Edit lanes…", AutoSize = true };
+            editLanes.Click += (s, e) => OpenWindowsLaneEditor();
+            var rawLanes = new PillButton { Text = "Open settings.json", AutoSize = true };
+            rawLanes.Click += (s, e) => EditSettings();
             var presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0, 2, 0, 2) };
             presetRow.Controls.Add(new GlassLabel { Text = "Routing:", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 11, 10, 0) });
             presetTips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 400 };
@@ -1374,7 +1380,7 @@ namespace DSHProxy
             lanesTop.Controls.Add(new GlassLabel { Text = Tied("A lane tries each model in order until one answers. Green: can serve. Amber: sitting out after running out of quota. Red: no account or key."), AutoSize = true, Dock = DockStyle.Fill, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4) }, 0, 0);
             lanesTop.Controls.Add(presetRow, 0, 1);
             lanesTop.Controls.Add(presetNote, 0, 2);
-            tabs.TabPages.Add(Page("Lanes", lanesList, lanesTop, Row(editLanes)));
+            tabs.TabPages.Add(Page("Lanes", lanesList, lanesTop, Row(editLanes, rawLanes)));
 
 
             // Models
@@ -1402,7 +1408,7 @@ namespace DSHProxy
             showAll.CheckedChanged += (s, e) => { showHiddenModels = showAll.Checked; FillModels(); };
             var modelsPage = Page("Models", modelsList,
                 Note("Ticked models are offered to DeepSeek Harness. New models are found automatically every 3 hours; when the list changes, the DSHProxy routes in DeepSeek Harness are updated (restart DeepSeek Harness to see them)."),
-                Row(checkModels, showAll, modelsNote));
+                Row(checkModels, MakeApiCatalogButton(), showAll, modelsNote));
             modelsPage.Controls.Add(suggestionsPanel);
             suggestionsPanel.BringToFront();
             // The list sits in a frame; the frame is what fills the page.
@@ -2362,7 +2368,72 @@ namespace DSHProxy
 
         // ---------- accounts and limits ----------
 
-        private static string AntigravityCliSummary(string output)
+        // The one setup path of docs/work/0022-antigravity-first-run/contract.md,
+        // for both entry points: a completed Antigravity sign-in, and Connect in
+        // the Antigravity CLI window. It blocks until setup has ended, so it is
+        // called off the UI thread, and it never throws. The question is asked
+        // on `owner`'s thread in this program's own window; `waiting` is called
+        // there once the person chose Set up. The form-wide guard keeps two
+        // setups from ever running at once. No ending touches the gateway sign-in.
+        private int antigravitySetupBusy;
+        private AntigravitySetup.End RunAntigravitySetup(Form owner, Action<string> waiting)
+        {
+            if (Interlocked.CompareExchange(ref antigravitySetupBusy, 1, 0) != 0)
+                return new AntigravitySetup.End { Sentence = AntigravitySetup.Busy };
+            try
+            {
+                var planned = cli.Run(new[] { "agy", "plan" }, null, 30000);
+                if (planned.Code != 0) return new AntigravitySetup.End { Sentence = AntigravitySetup.NotFinished };
+                var plan = AntigravitySetup.ReadPlan(planned.Out);
+                // Already enabled: nothing to ask and nothing to run.
+                if (plan.Enabled) return new AntigravitySetup.End { Enabled = true };
+                var accepted = false;
+                try
+                {
+                    owner.Invoke(new Action(() =>
+                    {
+                        accepted = AntigravitySetup.Ask(owner, plan);
+                        if (accepted && waiting != null) waiting(AntigravitySetup.Waiting);
+                    }));
+                }
+                // The window to ask in is gone: nobody said yes, so nothing is run.
+                catch (InvalidOperationException) { accepted = false; }
+                if (!accepted) return new AntigravitySetup.End { Sentence = AntigravitySetup.Declined };
+                // The answer goes to the helper on standard input only: never on
+                // the command line, never in the environment.
+                var answer = Json.Serializer.Serialize(new Dictionary<string, object> { { "consent", plan.Consent } });
+                var result = cli.Run(new[] { "agy", "setup" }, answer, AntigravitySetup.TimeoutMs);
+                if (result.Code != 0) return new AntigravitySetup.End { Sentence = AntigravitySetup.NotFinished };
+                bool enabled;
+                string stage;
+                string detail;
+                var summary = AntigravityCliSummary(AntigravitySetup.LastLine(result.Out), out enabled, out stage, out detail);
+                return new AntigravitySetup.End { Sentence = AntigravitySetup.Sentence(stage, detail), Summary = summary, Enabled = enabled };
+            }
+            // A command that could not be started, or a reply that is not what
+            // the contract describes.
+            catch (Exception) { return new AntigravitySetup.End { Sentence = AntigravitySetup.NotFinished }; }
+            finally { Interlocked.Exchange(ref antigravitySetupBusy, 0); }
+        }
+
+        // status, connect (re-reads the models of an enabled CLI) and off.
+        private string RunAntigravityCli(string action, out bool enabled)
+        {
+            var result = cli.Run(new[] { "agy", action }, null, action == "connect" ? 120000 : 30000);
+            if (result.Code != 0) throw new InvalidOperationException();
+            return AntigravityCliSummary(result.Out, out enabled);
+        }
+
+        private static string AntigravityCliSummary(string output, out bool enabled)
+        {
+            string stage;
+            string detail;
+            return AntigravityCliSummary(output, out enabled, out stage, out detail);
+        }
+
+        // Strict about the fields every status has. `stage` and `detail` are
+        // newer and optional: anything but text there counts as absent.
+        private static string AntigravityCliSummary(string output, out bool enabled, out string stage, out string detail)
         {
             var root = Json.Obj(Json.Serializer.DeserializeObject(output));
             var models = Json.Get(root, "models");
@@ -2376,23 +2447,33 @@ namespace DSHProxy
                 if (!(Json.Get(model, "id") is string) || !(Json.Get(model, "name") is string)) throw new FormatException();
                 names.Add((string)model["name"]);
             }
-            return (Json.Bool(root, "installed") ? "Installed" : "Not installed") + " · " + (Json.Bool(root, "enabled") ? "Enabled" : "Off")
+            enabled = Json.Bool(root, "enabled");
+            stage = Json.Get(root, "stage") as string;
+            detail = Json.Get(root, "detail") as string;
+            return (Json.Bool(root, "installed") ? "Installed" : "Not installed") + " · " + (enabled ? "Enabled" : "Off")
                 + (executable == null ? "" : Environment.NewLine + executable)
                 + (names.Count == 0 ? "" : Environment.NewLine + string.Join(", ", names.ToArray()));
         }
 
-        private void ShowAntigravityCli()
+        // On the UI thread only: true while the Antigravity CLI window is open.
+        private bool antigravityCliOpen;
+
+        // `startSetup` is the window after a completed Antigravity sign-in: it
+        // starts the setup Connect starts as soon as it is shown, and how that
+        // setup went is also written to the log.
+        private void ShowAntigravityCli(bool startSetup)
         {
             using (var dialog = new Form { Text = "Antigravity CLI", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(560, 290), Padding = new Padding(16), MinimizeBox = false, MaximizeBox = false, FormBorderStyle = FormBorderStyle.FixedDialog }) {
-                var note = Note("For first-time setup, enter /antigravity-setup in Harness chat. It guides you through sign-in and asks before installing the official CLI if needed. You normally do not need a terminal. For manual setup, install the official CLI, sign in with agy, then choose Connect here. The command and models require the DSHProxy plugin (listed as the video plugin). Enable it on the DeepSeek Harness tab; if you install it there, restart Harness.");
+                var note = Note("Choose Connect to set up Antigravity CLI models for Harness. DSHProxy shows what setup will do and asks once before anything is installed or sent. Setup does not approve chat. In Harness, use Ask: approve each turn and each CLI permission request separately. To use the models, install the DSHProxy plugin on the DeepSeek Harness tab.");
                 var status = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Antigravity CLI status" };
                 var refresh = new PillButton { AutoSize = true, Text = "Check status" };
-                var connect = new PillButton { AutoSize = true, Text = "Connect" };
+                var connect = new PillButton { AutoSize = true, Text = "Connect\u2026" };
                 var off = new PillButton { AutoSize = true, Text = "Turn off" };
                 var buttons = Row(refresh, connect, off);
                 dialog.Controls.Add(status); dialog.Controls.Add(buttons); dialog.Controls.Add(note);
                 var busy = false;
-                Action<string> run = action => {
+                var enabled = false;
+                Action<string, bool> start = (action, logged) => {
                     if (VideoSynthetic) { status.Text = "Preview: no command executed."; buttons.Enabled = false; return; }
                     if (busy) return;
                     busy = true;
@@ -2400,21 +2481,52 @@ namespace DSHProxy
                     status.Text = action == "connect" ? "Discovering models..." : action == "off" ? "Turning off..." : "Checking local status...";
                     ThreadPool.QueueUserWorkItem(_ => {
                         string text;
+                        string ending = null;
+                        bool nowEnabled = false;
                         try {
-                            var result = cli.Run(new[] { "agy", action }, null, action == "connect" ? 120000 : 30000);
-                            if (result.Code != 0) throw new InvalidOperationException();
-                            text = AntigravityCliSummary(result.Out);
-                        } catch (Exception) {
-                            text = action == "connect" ? "Could not confirm a connection. Check your agy sign-in, then try Connect again." : "Could not confirm the CLI setting. Check status to retry.";
+                            if (action == "setup") {
+                                var end = RunAntigravitySetup(dialog, line => { status.Text = line; if (logged) LogAntigravitySetup(line); });
+                                nowEnabled = end.Enabled;
+                                ending = end.Sentence;
+                                // Already enabled: nothing was asked or run, so the window shows where things stand.
+                                if (end.Sentence == null) text = RunAntigravityCli("status", out nowEnabled);
+                                else text = end.Summary == null ? end.Sentence : end.Sentence + Environment.NewLine + Environment.NewLine + end.Summary;
+                            } else {
+                                text = RunAntigravityCli(action, out nowEnabled);
+                            }
                         }
-                        try { dialog.BeginInvoke(new Action(() => { busy = false; status.Text = text; buttons.Enabled = true; })); } catch (InvalidOperationException) { }
+                        catch (Exception) { text = "Could not confirm the CLI setting. Check status and retry. Your gateway sign-in is unchanged."; }
+                        var said = true;
+                        try { dialog.BeginInvoke(new Action(() => {
+                            busy = false; enabled = nowEnabled; status.Text = text; buttons.Enabled = true;
+                            connect.Text = enabled ? "Refresh models" : "Connect\u2026";
+                        })); } catch (InvalidOperationException) {
+                            // This window was closed meanwhile.
+                            said = false;
+                        }
+                        // How a setup ended is still said, in the log: always for the one a
+                        // sign-in started, and for any other when this window could not say it.
+                        if (ending != null && (logged || !said)) LogAntigravitySetup(ending);
                     });
                 };
-                refresh.Click += (s, e) => run("status"); connect.Click += (s, e) => run("connect"); off.Click += (s, e) => run("off");
-                dialog.Shown += (s, e) => run("status");
+                Action<string> run = action => start(action, false);
+                refresh.Click += (s, e) => run("status");
+                // Enabled: re-read the models. Not enabled: the setup above, which
+                // is also how a setup that did not end in "ready" is tried again.
+                connect.Click += (s, e) => { if (enabled) run("connect"); else run("setup"); };
+                off.Click += (s, e) => run("off");
+                dialog.Shown += (s, e) => { if (startSetup) start("setup", true); else run("status"); };
                 Skin.Apply(dialog);
-                dialog.ShowDialog(this);
+                antigravityCliOpen = true;
+                try { dialog.ShowDialog(this); }
+                finally { antigravityCliOpen = false; }
             }
+        }
+
+        // From any thread. A main window that is gone has no log to write to.
+        private void LogAntigravitySetup(string sentence)
+        {
+            try { BeginInvoke(new Action(() => AppendLog("Antigravity CLI: " + sentence))); } catch (InvalidOperationException) { }
         }
 
         private void ShowAccountsMessage(string text, Color color)
@@ -2699,6 +2811,31 @@ namespace DSHProxy
         // Low limits are shown in the window (amber and red bars); a tray balloon
         // for them only interrupted whatever you were doing, so there is none.
 
+        // Only an explicit, completed Antigravity gateway sign-in calls this:
+        // never startup, never another provider. Nothing is offered when the
+        // CLI is already enabled, which the offline status says. Otherwise the
+        // Antigravity CLI window opens and starts the setup path at once, so
+        // the question, the waiting note and the ending are all seen there;
+        // the ending is also said in the log, and Connect in that window
+        // starts it again. The gateway sign-in is already done and stays as it
+        // is, whatever the ending.
+        private void OfferAntigravityCliAfterLogin()
+        {
+            if (VideoSynthetic) return;
+            ThreadPool.QueueUserWorkItem(_ => {
+                bool enabled = false;
+                try { RunAntigravityCli("status", out enabled); }
+                // Where the CLI stands could not be read, so nothing is offered.
+                catch (Exception) { LogAntigravitySetup(AntigravitySetup.NotFinished); return; }
+                if (enabled) return;
+                // A main window that is gone or going has nowhere to offer it. A
+                // window that is already open has Connect, and is not opened twice.
+                if (IsDisposed || !IsHandleCreated || quitting) return;
+                try { BeginInvoke(new Action(() => { if (!quitting && !antigravityCliOpen) ShowAntigravityCli(true); })); }
+                catch (InvalidOperationException) { }
+            });
+        }
+
         private void AddAccount()
         {
             if (!running)
@@ -2718,6 +2855,7 @@ namespace DSHProxy
                     tabs.SelectedIndex = 0;
                     RefreshStatus();
                     LoadLimits(true);
+                    if (dialog.AddedAntigravity) OfferAntigravityCliAfterLogin();
                 }
             }
         }
@@ -3270,8 +3408,7 @@ namespace DSHProxy
                             data.Add(row);
                         }
                         if (changed) {
-                            var applied = cli.Run(new[] { "dsh", "apply" }, null, 120000);
-                            message = applied.Code == 0 ? "Availability saved; DSH profile refreshed. No paid request made." : "Availability saved, but DSH profile refresh failed. Use the existing Apply action.";
+                            message = "Availability saved. Choose Apply to DeepSeek Harness to update your profiles. No paid request made.";
                             if (section == "foreplay-tools" && args[args.Length - 1] == "on") message += " Plugin reload may be needed.";
                         }
                     } catch (Exception) { message = "Could not load or apply availability. Refresh to check saved state; no paid request made."; }
@@ -6933,6 +7070,193 @@ namespace DSHProxy
                 Skin.Apply(form);
                 // An empty object means "confirmed, ChatGPT picks the reset".
                 return form.ShowDialog(owner) == DialogResult.OK ? (picked ?? new Dictionary<string, object>()) : null;
+            }
+        }
+    }
+
+    // First-run setup of the Antigravity CLI, as the helper contract describes
+    // it (docs/work/0022-antigravity-first-run/contract.md): what `agy plan`
+    // said setup would do, the question asked in this program's own window,
+    // and the one sentence for each way a setup can end. The sentences and
+    // button labels are the contract's, word for word.
+    internal static class AntigravitySetup
+    {
+        public const string Title = "Set up Google Antigravity CLI?";
+        public const string Waiting = "Setting up\u2026 this continues in your browser if Google asks you to sign in.";
+        public const string Declined = "Antigravity CLI was not set up. Your proxy account is unchanged.";
+        public const string Busy = "Another Antigravity CLI setup is already running.";
+        public const string NotFinished = "Setup did not finish. Check status, then try again. Your proxy account is unchanged.";
+        // Google's sign-in has no deadline of its own; the contract asks for at
+        // least half an hour.
+        public const int TimeoutMs = 30 * 60000;
+        private const int TextWidth = 460;
+
+        // What `agy plan` said, ready to be shown.
+        public sealed class Plan
+        {
+            public bool Enabled;
+            // Names exactly what was shown; the helper takes the answer only for it.
+            public string Consent;
+            // The numbered steps: the step itself, then the lines under it.
+            public readonly List<string[]> Steps = new List<string[]>();
+        }
+
+        // How one setup ended.
+        public sealed class End
+        {
+            // Null when there was nothing to do: the CLI is already enabled.
+            public string Sentence;
+            // The helper's status after the run, when it gave one.
+            public string Summary;
+            public bool Enabled;
+        }
+
+        // Strict: a plan that is not what the contract describes is never
+        // shown and never answered. Throws FormatException, or what the JSON
+        // reader throws.
+        public static Plan ReadPlan(string output)
+        {
+            var root = Json.Serializer.DeserializeObject((output ?? "").Trim()) as Dictionary<string, object>;
+            if (root == null) throw new FormatException();
+            var executable = Json.Get(root, "executable") as string;
+            var consent = Json.Get(root, "consent") as string;
+            if (!(Json.Get(root, "installed") is bool) || !(Json.Get(root, "enabled") is bool) || executable == null ||
+                !root.ContainsKey("install") || consent == null || !Regex.IsMatch(consent, "\\A[0-9a-f]{64}\\z")) throw new FormatException();
+            var plan = new Plan { Enabled = Json.Bool(root, "enabled"), Consent = consent };
+            var install = Json.Get(root, "install");
+            if (install == null)
+            {
+                plan.Steps.Add(new[] { "Use the Google Antigravity CLI already installed", "Program: " + executable });
+            }
+            else
+            {
+                var download = install as Dictionary<string, object>;
+                if (download == null) throw new FormatException();
+                var version = Json.Get(download, "version") as string;
+                var url = Json.Get(download, "url") as string;
+                var size = Json.Get(download, "bytes");
+                var target = Json.Get(download, "executable") as string;
+                if (version == null || url == null || target == null || !(size is int || size is long)) throw new FormatException();
+                var bytes = Convert.ToInt64(size, CultureInfo.InvariantCulture);
+                if (bytes < 0) throw new FormatException();
+                plan.Steps.Add(new[]
+                {
+                    "Download and install Google Antigravity CLI " + version,
+                    "Source: " + url,
+                    "Download size: " + bytes.ToString(CultureInfo.InvariantCulture) + " bytes",
+                    "Install at: " + target
+                });
+            }
+            plan.Steps.Add(new[] { "Open Google's sign-in if you are not signed in. You sign in yourself; DSHProxy does not see your password." });
+            plan.Steps.Add(new[] { "Read your account's model list." });
+            plan.Steps.Add(new[] { "Send one short test message. This uses a little of your Google quota." });
+            return plan;
+        }
+
+        // The helper prints one JSON object on a line; the status is the last.
+        public static string LastLine(string output)
+        {
+            var lines = (output ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (var i = lines.Length - 1; i >= 0; i--)
+            {
+                var line = lines[i].Trim();
+                if (line.Length > 0) return line;
+            }
+            return "";
+        }
+
+        // The sentence for an ending. An ending the contract does not name, or
+        // none at all, is "did not finish".
+        public static string Sentence(string stage, string detail)
+        {
+            var said = Quoted(detail);
+            switch (stage)
+            {
+                case "ready": return "Antigravity CLI is ready. In Harness, choose Antigravity CLI (DSHProxy) in the model picker.";
+                case "test-failed": return "Connected, but Google did not answer the test message as expected" + (said.Length == 0 ? "" : ": " + said) + ". Try a message in Harness.";
+                case "plugin-missing": return "Connected, but Harness does not have the DSHProxy plugin yet. Install it on the DeepSeek Harness tab, then restart Harness.";
+                case "declined": return Declined;
+                case "changed": return "Something changed while setup was starting. Try again.";
+                case "busy": return Busy;
+                case "install-failed": return "Google's CLI could not be downloaded or installed. Check your connection and try again.";
+                case "repair-needed": return "The agy program already on this computer could not be verified. Reinstall Google Antigravity CLI, then try again.";
+                case "sign-in-needed": return "Google sign-in did not finish. Try again and complete the sign-in in your browser." + (said.Length == 0 ? "" : " " + said);
+                case "verification-needed": return "Google needs you to verify your account before it will answer. Open Terminal, run agy, follow \u201CVerify your account\u201D, then check again." + (said.Length == 0 ? "" : " " + said);
+                case "no-models": return "Google's CLI is installed but could not list your account's models. Try again.";
+                default: return NotFinished;
+            }
+        }
+
+        // Google's own words, as quoted plain text and nothing else. The helper
+        // has already bounded and cleaned them; a line break is still never
+        // let through.
+        private static string Quoted(string detail)
+        {
+            if (detail == null) return "";
+            var plain = new StringBuilder(detail.Length);
+            foreach (var c in detail) plain.Append(char.IsControl(c) ? ' ' : c);
+            var text = plain.ToString().Trim();
+            return text.Length == 0 ? "" : "\u201C" + text + "\u201D";
+        }
+
+        // The question, built only from the plan. Cancel is the default button
+        // and what Esc and the close box do, and nothing but the person closes
+        // it. True only for Set up.
+        public static bool Ask(IWin32Window owner, Plan plan)
+        {
+            using (var form = new Form())
+            using (var headingFont = Theme.Ui(10.5f, FontStyle.Bold))
+            {
+                form.Text = Title;
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.StartPosition = owner == null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
+                form.MinimizeBox = false;
+                form.MaximizeBox = false;
+                form.ShowInTaskbar = owner == null;
+                form.AutoSize = true;
+                form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                form.Font = Theme.Ui(9.5f);
+                form.Padding = new Padding(14);
+                var appIcon = AppIcon.Load(SystemInformation.SmallIconSize);
+                if (appIcon != null) form.Icon = appIcon;
+
+                var rows = 2;
+                foreach (var lines in plan.Steps) rows += lines.Length;
+                var layout = Glass.Make(new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = rows, Padding = new Padding(20, 20, 20, 16) }, 22, true);
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                var title = new GlassLabel { Text = Title, AutoSize = true, MaximumSize = new Size(TextWidth + 32, 0), ForeColor = Theme.Text, Font = headingFont, Margin = new Padding(0, 4, 0, 14), UseMnemonic = false };
+                layout.Controls.Add(title, 0, 0);
+                layout.SetColumnSpan(title, 2);
+                var row = 1;
+                for (var i = 0; i < plan.Steps.Count; i++)
+                {
+                    var step = plan.Steps[i];
+                    var number = (i + 1).ToString(CultureInfo.InvariantCulture) + ".";
+                    layout.Controls.Add(new GlassLabel { Text = number, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 1, 10, 0), UseMnemonic = false }, 0, row);
+                    layout.Controls.Add(new GlassLabel { Text = step[0], AutoSize = true, MaximumSize = new Size(TextWidth, 0), ForeColor = Theme.Text, Margin = new Padding(0, 1, 0, step.Length == 1 ? 12 : 2), UseMnemonic = false }, 1, row);
+                    row++;
+                    for (var under = 1; under < step.Length; under++)
+                    {
+                        layout.Controls.Add(new GlassLabel { Text = step[under], AutoSize = true, MaximumSize = new Size(TextWidth, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 0, 0, under == step.Length - 1 ? 12 : 2), UseMnemonic = false }, 1, row);
+                        row++;
+                    }
+                }
+
+                var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 0), WrapContents = false };
+                // The default (safe) choice is the lit one, as in Msg.Show.
+                var cancel = Skin.Primary(new PillButton { Text = "Cancel", DialogResult = DialogResult.Cancel, Size = new Size(100, 36), Margin = new Padding(8, 0, 0, 0) });
+                var setUp = new PillButton { Text = "Set up", DialogResult = DialogResult.OK, Size = new Size(100, 36), Margin = new Padding(8, 0, 0, 0) };
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(setUp);
+                layout.Controls.Add(buttons, 0, row);
+                layout.SetColumnSpan(buttons, 2);
+                form.Controls.Add(layout);
+                form.AcceptButton = cancel;
+                form.CancelButton = cancel;
+                form.Shown += (s, e) => cancel.Focus();
+                Skin.Apply(form);
+                return (owner == null ? form.ShowDialog() : form.ShowDialog(owner)) == DialogResult.OK;
             }
         }
     }

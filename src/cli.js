@@ -44,7 +44,7 @@ Usage:
   dshproxy key remove <provider>       Remove a saved API key
   dshproxy key list                    List API-key providers and their regions
   dshproxy key custom add|list|remove   Add a custom OpenAI-compatible endpoint (LiteLLM, One API, ...)
-  dshproxy agy status|connect|off                 Check, discover or disable Google's local coding agent for Harness
+  dshproxy agy status|plan|setup|connect|off      Check, preview, set up, refresh or disable Google's local coding agent for Harness
   dshproxy provider-picker foreplay on|off|status  Configure the dedicated research entry; refresh with dshproxy dsh apply
   dshproxy provider-picker foreplay-tools on|off|status  Offer research in any chat; reload the installed plugin after enabling
   dshproxy provider-picker voice list               List supported speech model entry IDs and their switches
@@ -382,7 +382,22 @@ function rollbackLock(out) {
   return true;
 }
 
-async function main(argv, out = console.log) {
+// What a desktop app sent on standard input for `agy setup`: at most a few KB,
+// written at once and closed. A terminal, or a pipe nobody writes to, is "nothing".
+function readPipedAnswer(input = process.stdin, quietMs = 500) {
+  if (input.isTTY) return Promise.resolve('');
+  return new Promise((resolve) => {
+    let text = '';
+    const done = () => { clearTimeout(quiet); input.removeAllListeners('data'); input.pause(); resolve(text); };
+    const quiet = setTimeout(done, quietMs);
+    input.setEncoding('utf8');
+    input.on('data', (chunk) => { clearTimeout(quiet); text += chunk; if (text.length > 4096) done(); });
+    input.once('end', done);
+    input.once('error', done);
+  });
+}
+
+async function main(argv, out = console.log, io = {}) {
   if (argv[0] === 'self-update') return require('./self-update/command').run(argv.slice(1), out);
   // Offline media quotes must not migrate, read, or modify the user's chat settings.
   // `video key set` reads its key from standard input, like `key set` below.
@@ -396,7 +411,18 @@ async function main(argv, out = console.log) {
     }
   }
   if (argv[0] === 'agy') {
-    if (argv.length !== 2) throw new Error('Usage: dshproxy agy status|connect|off');
+    const usage = 'Usage: dshproxy agy status|plan|setup [--progress]|connect|off';
+    const desktop = require('./antigravity-cli/desktop');
+    if (argv[1] === 'setup') {
+      // --progress chooses the output format. Nothing on the command line or in
+      // the environment can stand in for the person's answer.
+      const progress = argv.length === 3 && argv[2] === '--progress';
+      if (argv.length !== 2 && !progress) throw new Error(usage);
+      const input = typeof io.stdin === 'string' ? io.stdin : await readPipedAnswer();
+      return out(JSON.stringify(await desktop.desktopSetup({ input, onProgress: progress ? (stage) => out(JSON.stringify({ progress: stage })) : undefined })));
+    }
+    if (argv.length !== 2) throw new Error(usage);
+    if (argv[1] === 'plan') return out(JSON.stringify(desktop.desktopPlan()));
     return out(JSON.stringify(await require('./antigravity-cli/provider').configure(argv[1])));
   }
   if (argv[0] === 'provider-picker') {
