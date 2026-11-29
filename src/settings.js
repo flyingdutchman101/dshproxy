@@ -169,7 +169,10 @@ function load(home = homeDir()) {
     throw new Error(`${file} is not valid JSON (${error.message}). Fix it, or move it away to start from the defaults.`);
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${file} does not hold a settings object. Fix it, or move it away to start from the defaults.`);
-  return sanitize(value);
+  const clean = sanitize(value);
+  // Required here, not at the top: presets reads DEFAULT_LANES from this file.
+  clean.lanes = require("./presets").upgrade(clean.lanes);
+  return clean;
 }
 
 // Written to a temporary file first, so an interrupted save cannot leave a

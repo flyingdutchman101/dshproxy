@@ -36,6 +36,28 @@ test("edited ladders are reported as custom", () => {
   assert.equal(presets.describe(edited).label, "Custom");
 });
 
+// A data folder written before the auto lane existed: an unedited preset gains
+// it and stays that preset; edited ladders and a deleted auto are left alone.
+test("saved ladders that are an older preset gain the auto lane on load; edited ones do not", (t) => {
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const settings = require("../src/settings");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dshproxy-upgrade-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const without = (lanes) => Object.fromEntries(Object.entries(lanes).filter(([lane]) => lane !== "auto"));
+  const write = (lanes) => fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ lanes }));
+  for (const name of presets.names()) {
+    write(without(presets.get(name).lanes));
+    const loaded = settings.load(home).lanes;
+    assert.deepEqual(loaded.auto, presets.get(name).lanes.auto, `${name} gains its own auto ladder`);
+    assert.equal(presets.describe(loaded).name, name);
+  }
+  const edited = { ...without(DEFAULT_LANES), main: ["claude-opus-5-5", "gpt-6-astra"] };
+  write(edited);
+  assert.deepEqual(settings.load(home).lanes, edited, "an edited folder is not changed");
+});
+
 test("an unknown preset is refused and the names are given", () => {
   assert.throws(() => presets.get("fastest"), /Unknown routing preset "fastest". Use one of: performance, balanced, cheap\./);
 });

@@ -71,4 +71,20 @@ function describe(lanes) {
   return { name: "custom", label: "Custom" };
 }
 
-module.exports = { PRESETS, names, get, describe };
+// Lanes added to the presets after a data folder was written. Ladders that are
+// exactly a preset without them were never edited, so they gain the new lanes
+// and stay that preset. Edited ladders are left as they are.
+const ADDED_LANES = ["auto"];
+function upgrade(lanes) {
+  if (!lanes || typeof lanes !== "object" || ADDED_LANES.some((lane) => lane in lanes)) return lanes;
+  const wanted = fingerprint(lanes);
+  for (const name of names()) {
+    const older = Object.fromEntries(Object.entries(PRESETS[name].lanes).filter(([lane]) => !ADDED_LANES.includes(lane)));
+    if (fingerprint(older) !== wanted) continue;
+    const added = Object.fromEntries(ADDED_LANES.map((lane) => [lane, [...PRESETS[name].lanes[lane]]]));
+    return { ...lanes, ...added };
+  }
+  return lanes;
+}
+
+module.exports = { PRESETS, names, get, describe, upgrade };
