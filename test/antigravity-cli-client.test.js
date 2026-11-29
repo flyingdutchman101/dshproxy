@@ -28,7 +28,8 @@ function fakeAgent(t, behavior = '', callbacks = {}, observeChild = () => {}, ow
   return connect({executable:'fake-agy',cwd:process.cwd(),...callbacks,spawnImpl(exe,args,opts){
     assert.equal(exe,'fake-agy'); assert.deepEqual(args,['acp','--sandbox']);
     const launch=owned ? require('../src/antigravity-cli/process-tree').spawnOwned : spawn;
-    const child=launch(process.execPath,['-e',script],opts); observeChild(child); t.after(()=>child.kill()); return child;
+    const child=owned ? launch(process.execPath,['-e',script],opts,owned) : launch(process.execPath,['-e',script],opts);
+    observeChild(child); t.after(()=>child.kill()); return child;
   }}).then(client=>{t.after(()=>client.close());return client;});
 }
 
@@ -174,10 +175,24 @@ for (const action of ['stop','abort','unresponsive stop']) test(`${action} close
   t.after(()=>{for(const s of sockets)s.destroy();server.close();});
   const leaf=`const s=require('node:net').connect(${server.address().port},'127.0.0.1',()=>s.write('ready')); s.on('close',()=>process.exit());setTimeout(()=>process.exit(),15000).unref();`;
   const controller=new AbortController();
-  const c=await fakeAgent(t,`if(m.method==='initialize'){require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(leaf)}],{stdio:'ignore'}).unref();if(${action==='unresponsive stop'}) setInterval(()=>{},10000);}`,{signal:controller.signal},()=>{},true);
-  const s=await connected.promise;
+  const stages=[]; const note=x=>{if(stages.length<16)stages.push(x);};
+  let phase='ACP handshake';
+  // Give each stalled phase a useful failure before node:test cancels it. Keep
+  // the original outer deadline and the independent 1.5s descendant assertion.
+  let timer;
+  const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{
+    const error=Error(`${phase} stalled; guardian stages: ${stages.join(', ')||'none'}`);
+    reject(error);controller.abort();
+  },13500);});
+  t.after(()=>clearTimeout(timer));
+  const c=await Promise.race([deadline,fakeAgent(t,`if(m.method==='initialize'){require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(leaf)}],{stdio:'ignore'}).unref();if(${action==='unresponsive stop'}) setInterval(()=>{},10000);}`,{signal:controller.signal},child=>{
+    child.once('spawn',()=>note('spawn'));child.once('exit',(code,sig)=>note(`exit:${code??sig}`));
+    child.stdout.once('data',()=>note('protocol-output'));
+  },{onGuardianStage:note})]);
+  phase='descendant readiness';const s=await Promise.race([connected.promise,deadline]);
   const gone=new Promise(resolve=>s.once('close',()=>resolve(true)));
-  if(action==='abort')controller.abort(); await c.close();
+  phase='guardian termination';if(action==='abort')controller.abort(); await Promise.race([c.close(),deadline]);
+  clearTimeout(timer);
   const timeout=AbortSignal.timeout(1500);
   assert.equal(await Promise.race([gone,new Promise(resolve=>timeout.addEventListener('abort',()=>resolve(false),{once:true}))]),true,'owned descendant survived close');
 });
