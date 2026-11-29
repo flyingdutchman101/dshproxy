@@ -295,6 +295,18 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
   // under the provider's name: { at, value }.
   const cache = new Map();
   const reading = new Map();
+  // Counts how often what was known has been thrown away (the accounts
+  // changed, or a limit reset was used). A read is marked with the count it
+  // started under: its answer describes the accounts as they were then.
+  let generation = 0;
+
+  function forget() {
+    generation += 1;
+    cache.clear();
+    // The reads under way still answer their own callers, but nobody who asks
+    // from now on may join them.
+    reading.clear();
+  }
 
   // With `provider`, only that provider's accounts are asked: a question about
   // Claude is no reason to call ChatGPT. A fresh report of every account
@@ -310,9 +322,12 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
         if (reading.has(slot)) return reading.get(slot);
       }
     }
+    const startedIn = generation;
     const started = fetchAll(provider ? accounts.filter((account) => account.provider === provider) : accounts)
       .then((value) => {
-        cache.set(key, { at: now(), value });
+        // An answer from before forget() is not kept: it would stand as a
+        // fresh report of accounts that have changed since.
+        if (startedIn === generation) cache.set(key, { at: now(), value });
         return value;
       })
       .finally(() => {
@@ -459,7 +474,7 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
     const { authIndex, details } = await codexAccount(accounts, file);
     const body = { redeem_request_id: String(requestId), ...(creditId ? { credit_id: String(creditId) } : {}) };
     const json = bodyOf(await management.apiCall({ authIndex, method: "POST", url: `${CHATGPT}/wham/rate-limit-reset-credits/consume`, header: codexHeader(details, { "Content-Type": "application/json" }), data: JSON.stringify(body) }), "ChatGPT");
-    cache.clear();
+    forget();
     const code = String(json?.code || "unknown");
     const windowsReset = numberValue(json?.windows_reset) || 0;
     const messages = {
@@ -471,7 +486,7 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
     return { code, windowsReset, message: messages[code] || `ChatGPT answered "${code}".` };
   }
 
-  return { read, raw, quotaReset, usedUp, usedUpModels, listResets, useReset, clear: () => cache.clear() };
+  return { read, raw, quotaReset, usedUp, usedUpModels, listResets, useReset, clear: forget };
 }
 
 const SECRET_KEY = /token|secret|password|authorization|cookie|api_?key/i;
