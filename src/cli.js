@@ -596,7 +596,21 @@ async function main(argv, out = console.log, io = {}) {
       // holds none. It is made anew, for this account only: whatever is at
       // its path (a file a cut-short sign-in left, or a link) is removed first
       // and never written through.
-      const configPath = path.join(state.home, "login-config.yaml");
+      // The file is named after this process, so two sign-ins at the same
+      // time do not take each other's file away. A sign-in that was killed
+      // leaves its file behind: such files are removed here once they are a
+      // day old, and so is the one file earlier versions used for every
+      // sign-in. Links are removed, not followed.
+      const configPath = path.join(state.home, `login-config.${process.pid}.yaml`);
+      for (const name of fs.readdirSync(state.home)) {
+        const leftover = path.join(state.home, name);
+        try {
+          const old = /^login-config\.\d+\.yaml$/.test(name) && Date.now() - fs.lstatSync(leftover).mtimeMs > 24 * 60 * 60 * 1000;
+          if (old || name === "login-config.yaml") fs.rmSync(leftover, { force: true });
+        } catch {
+          // Gone meanwhile, or not a file: either way no sign-in is given it.
+        }
+      }
       fs.rmSync(configPath, { force: true });
       fs.writeFileSync(configPath, render({ host: state.settings.host, port: state.settings.backendPort, authDir: state.authDir }), { flag: "wx", mode: 0o600 });
       let code;

@@ -77,6 +77,14 @@ async function startBackend(t, answer) {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
+      // The real daemon also asks its backend things that are not model
+      // requests: which models it serves (a GET with no body), a few seconds
+      // after its start. Those get an empty list and are not among `calls`.
+      if (req.method !== "POST") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [] }));
+        return;
+      }
       const model = JSON.parse(Buffer.concat(chunks).toString("utf8")).model;
       const call = { model, open: true };
       res.on("close", () => { call.open = false; });

@@ -308,7 +308,10 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     // The temporary folder can be shared with other users. So the dump is
     // written to a new file of its own that only the owner can read, and then
     // moved to its name: a file or link someone left under that name is
-    // replaced, never written through. The answer does not wait for the disk.
+    // replaced, never written through. Where the folder is shared and sticky
+    // (/tmp), a file another user left under that name cannot be replaced:
+    // the move fails and the dump is dropped. Nothing is written through that
+    // file then either. The answer does not wait for the disk.
     const dumpFailure = (code, model, text) => {
       try {
         const file = path.join(os.tmpdir(), "dshproxy-last-failed.json");

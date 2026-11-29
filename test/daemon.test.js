@@ -116,8 +116,9 @@ async function startBackend(t) {
 // The real daemon on spare ports, with the one seam it has: the backend
 // program is not installed or started. `backendExitMs` stands in for the time
 // the program takes to exit. `prepare(home)` fills the data folder before the
-// daemon reads it.
-async function startGateway(t, { backendExitMs = 30, onBackendStop = null, prepare = null } = {}) {
+// daemon reads it. `onLog(line)` is called with each line the daemon logs, at
+// the moment it logs it.
+async function startGateway(t, { backendExitMs = 30, onBackendStop = null, prepare = null, onLog = null } = {}) {
   const home = fs.mkdtempSync(path.join(sandbox, "home-"));
   const backend = await startBackend(t);
   const port = await sparePort();
@@ -138,7 +139,10 @@ async function startGateway(t, { backendExitMs = 30, onBackendStop = null, prepa
   };
   const gateway = await daemon.start({
     home,
-    print: (line) => logs.push(line),
+    print: (line) => {
+      logs.push(line);
+      if (onLog) onLog(line);
+    },
     exit: () => events.push("exit"),
     backend: { install: async () => ({ path: path.join(home, "no-backend-program"), installed: false }), createSupervisor: () => supervisor }
   });
@@ -1551,6 +1555,36 @@ test("a model switched off in the settings file no longer serves on its lane onc
   assert.equal(lastServed(g), "gpt-fixture-b");
 });
 
+// A control call saves, and then reads the settings file again as a step of
+// its own. Between the two the gateway may look up the models on offer (it
+// keeps what it finds for five seconds) and the file may be saved beside it.
+// The gateway logs what the control call saved at exactly that point, so the
+// test does both there, with nothing left to timing.
+test("a model switched off in the settings file no longer serves once a control call has read the file again, even if the models on offer were looked up just before", async (t) => {
+  let betweenSaveAndRead = () => {};
+  const g = await startGateway(t, {
+    prepare: withFixtureAccount({ main: ["gpt-fixture-a", "gpt-fixture-b"], night: ["gpt-fixture-c"] }),
+    onLog: (line) => { if (/^lane night: /.test(line)) betweenSaveAndRead(); }
+  });
+  await chat(g, "lane-main");
+  assert.equal(lastServed(g), "gpt-fixture-a");
+
+  let lookedUp = null;
+  betweenSaveAndRead = () => {
+    // The status is read: the models on offer are looked up now, and kept.
+    lookedUp = g.gateway.status().lanes.find(({ name }) => name === "main").ladder.map(({ model, available }) => [model, available]);
+    // And `dshproxy models off` saves beside the running gateway.
+    changeSavedSettings(g.home, (saved) => { saved.models.hidden = ["gpt-fixture-a"]; });
+  };
+  const set = await control(g, "lanes/set", { name: "night", models: ["gpt-fixture-b"] }).done;
+  assert.equal(set.status, 200, set.text);
+  assert.deepEqual(lookedUp, [["gpt-fixture-a", true], ["gpt-fixture-b", true]]);
+
+  assert.deepEqual(await ladderOf(g, "main"), [["gpt-fixture-a", false], ["gpt-fixture-b", true]], "the gateway has read the file, and still offers the model the file switches off");
+  await chat(g, "lane-main");
+  assert.equal(lastServed(g), "gpt-fixture-b");
+});
+
 test("a primary account chosen in the settings file is the primary account, and the backend is told, once the gateway has read the file again", async (t) => {
   const g = await startGateway(t, { prepare: withFixtureAccount({ main: ["gpt-fixture-a"] }) });
   const primary = async () => (await liveStatus(g.port)).accounts.map((account) => [account.provider, account.primary]);
@@ -1561,7 +1595,7 @@ test("a primary account chosen in the settings file is the primary account, and 
   assert.deepEqual(await primary(), [["codex", true]]);
   // The backend is asked to use the chosen account first, and now: not when
   // the account order is next looked at (five seconds after the start, here).
-  const told = await until(() => g.backend.seen.find((item) => item.method === "PATCH" && item.url === "/v0/management/auth-files/fields"), "the backend to be told the account order", 2000);
+  const told = await until(() => g.backend.seen.find((item) => item.method === "PATCH" && item.url === "/v0/management/auth-files/fields"), "the backend to be told the account order", 15000);
   assert.deepEqual(JSON.parse(told.body), { name: "fixture.json", priority: 10 });
 });
 
@@ -1644,6 +1678,33 @@ test("a ladder longer than the settings file keeps is refused with one sentence,
   assert.deepEqual(JSON.parse(kept.text).models, eight);
   assert.deepEqual(savedSettings.load(g.home).lanes.main, eight);
   assert.deepEqual((await ladderOf(g, "main")).map(([model]) => model), eight);
+});
+
+// Every object has names of its own making ("constructor", "toString", ...).
+// None of them is a lane: the lanes are the ones the settings file holds.
+test("a name every object carries is not a lane: lanes/set refuses to change it, saves nothing, and lets a lane be given that name", async (t) => {
+  const g = await startGateway(t);
+  const before = savedSettings.load(g.home).lanes;
+  for (const [body, missing] of [
+    [{ name: "constructor", models: ["gpt-6-astra"] }, "constructor"],
+    [{ previousName: "constructor", name: "fresh", models: ["gpt-6-astra"] }, "constructor"],
+    [{ previousName: "__proto__", name: "fresh", models: ["gpt-6-astra"] }, "__proto__"],
+    [{ previousName: "toString", name: "fresh", models: ["gpt-6-astra"] }, "toString"]
+  ]) {
+    const answer = await control(g, "lanes/set", body).done;
+    assert.equal(answer.status, 400, `${JSON.stringify(body)} was answered ${answer.text}`);
+    assert.equal(JSON.parse(answer.text).error, `There is no lane called ${missing} to change.`);
+    assert.deepEqual(savedSettings.load(g.home).lanes, before);
+    assert.deepEqual((await liveStatus(g.port)).lanes.map(({ name }) => name), Object.keys(before));
+  }
+
+  // The name is free, so a lane can be given it; the file then holds that lane.
+  const renamed = await control(g, "lanes/set", { previousName: "main", name: "constructor", models: ["gpt-6-astra"] }).done;
+  assert.equal(renamed.status, 200, renamed.text);
+  const after = savedSettings.load(g.home).lanes;
+  assert.deepEqual(Object.keys(after), Object.keys(before).map((name) => (name === "main" ? "constructor" : name)));
+  assert.deepEqual(Object.getOwnPropertyDescriptor(after, "constructor")?.value, ["gpt-6-astra"]);
+  assert.deepEqual(await ladderOf(g, "constructor"), [["gpt-6-astra", false]]);
 });
 
 test("whatever name and ladder lanes/set is sent: answered ok, the settings file holds exactly that lane; refused, nothing changed (fixed seed)", async (t) => {

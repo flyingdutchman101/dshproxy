@@ -139,17 +139,49 @@ test("a failure dump that cannot be written is ignored", async (t) => {
     process.removeListener("uncaughtException", note);
   });
 
+  // The gateway writes the dump after its answer, with calls that do not
+  // block. Each such call on a path under `folder` is counted here from its
+  // start to its end, so the test knows when the gateway has done with the
+  // dump: it made such calls, and none is still going. (The next call of a
+  // chain starts in the same turn as the one before ends, so the count is
+  // never seen at zero in between.)
+  const watched = [];
+  const watch = (folder) => {
+    const work = { folder, calls: 0, going: 0 };
+    watched.push(work);
+    return work;
+  };
+  for (const name of Object.keys(fs.promises).filter((key) => typeof fs.promises[key] === "function")) {
+    const real = fs.promises[name];
+    t.mock.method(fs.promises, name, function (...args) {
+      const result = real.apply(this, args);
+      const work = watched.find(({ folder }) => args.slice(0, 2).some((arg) => typeof arg === "string" && arg.startsWith(folder)));
+      if (!work || typeof result?.then !== "function") return result;
+      work.calls += 1;
+      work.going += 1;
+      const ended = () => { work.going -= 1; };
+      result.then(ended, ended);
+      return result;
+    });
+  }
+  const done = (work) => until(() => work.calls > 0 && work.going === 0, `the gateway to have done with the dump in ${work.folder}`);
+
   // The temporary folder is gone.
   const missing = await start(t);
+  const missingWork = watch(missing.folder);
   fs.rmSync(missing.folder, { recursive: true });
   assert.deepEqual(await missing.reject(), [400, REJECTION]);
+  await done(missingWork);
 
   // Something that cannot be replaced by a file sits at the dump's path.
   const blocked = await start(t);
+  const blockedWork = watch(blocked.folder);
   fs.mkdirSync(path.join(blocked.file, "inside"), { recursive: true });
   assert.deepEqual(await blocked.reject(), [400, REJECTION]);
+  await done(blockedWork);
 
-  await pause(200);
+  // One more turn: a failure nobody handled would have been reported by now.
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(problems, []);
   assert.equal(fs.existsSync(missing.folder), false);
   // No half-written dump is left beside the one that could not be replaced.

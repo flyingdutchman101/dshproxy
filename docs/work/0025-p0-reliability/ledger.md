@@ -6,14 +6,14 @@
 | S1 verify | done | lead reran: 11 new tests red on base sources; focus + profile suites 189 pass, 0 fail; [reports/S1.md](reports/S1.md) |
 | S2 verify | done | lead reran: 12 new tests red on base sources, focus 165/165 green, `check.js` 211 files OK; [reports/S2.md](reports/S2.md) |
 | S3 verify | done | lead reran: 15 new tests red on base sources; 312 pass, 0 fail on the fix; `check.js` OK; diff read line by line; [reports/S3.md](reports/S3.md) |
-| S4 verify | open |  |
+| S4 verify | done | lead reran: 13 new tests red on base sources; 159 pass, 0 fail; [reports/S4.md](reports/S4.md) |
 | S5 verify (local: tests skipped off Windows) | done locally, **Windows unobserved** | lead reran: lane-name test red on base sources, green after; 69 pass, 0 fail, 6 Windows-only skipped; KitChecks 49/49 and app build by the implementer; [reports/S5.md](reports/S5.md) lists what Windows CI must show |
-| Integration: check.js, node --test, KitChecks | open |  |
-| Independent review (branch) | open |  |
+| Integration: check.js, node --test, KitChecks | done before FIX2; rerun after | `check.js` 215 files OK; `node --test` three runs: 1437 tests, 1422 pass, 0 fail, 15 skipped; KitChecks 49 passed |
+| Independent review (branch) | done; findings fixed in FIX2 (lead reran: 13 new tests red on the previous sources, 175 pass, 0 fail after; [reports/FIX2.md](reports/FIX2.md)) | (a) cross-family, diff only: `gemini-4-carbon-high` through the gateway's reviewer lane, [reports/review-cross-family.txt](reports/review-cross-family.txt); (b) fresh-context **self-review** that ran code: no blocker, 1 major (a Windows timing bound), 8 minor. Accepted findings are in [briefs/FIX2.md](briefs/FIX2.md) |
 | Independent review (S3, money) | done (self-review) | fresh-context **self-review** (same model family; the reviewer lane tool has no route in this session): no blocker, no major, 3 minor; F1 and F2 sent to a fix implementer ([briefs/S3-fix1.md](briefs/S3-fix1.md)); fix accepted: 7 new tests red on `59dabe7`, 45/45 green, 30 loops without a flake ([reports/S3-fix1.md](reports/S3-fix1.md)) |
 | Push approval, then CI on Windows and macOS | open |  |
 
-Next step: collect S3 (subagent), S4 and S5 (teammates `p0-s4-backend`, `p0-s5-desktop`); then integrate.
+Next step: the user decides about pushing `p0-reliability`. Windows CI is the first place S5's C# and every Windows-only test run.
 
 ## Slices
 
@@ -24,6 +24,7 @@ Next step: collect S3 (subagent), S4 and S5 (teammates `p0-s4-backend`, `p0-s5-d
   - A3.1, A3.2c: not defects (rulings below). A3.2b: only the post-spend availability check changed; cancel still kills and cleans.
   - A3.7 on base did not crash: it silently dropped every video entry.
   - The brief's verify command needs globs (`integrations/dsh-video/test/*.mjs …`); a folder argument runs nothing on Node 24.
+- S4 | accepted with concerns ruled | 159 pass, 0 fail, 2 skipped; red 13 on base | 10 | 0 | `fc8e6ee` on `p0/s4-backend`
 - S5 | accepted, Windows half unobserved | 69 pass, 0 fail, 6 skipped | 7 | 0 | see `p0/s5-windows`
   - A5.2 not a defect: .NET Framework skips every proxy for a loopback address; a characterization test must pass on Windows.
   - A5.1, A5.3 and the WinForms half of A5.4: no C# compiled here. First Windows CI run decides; a PowerShell parse error there is a test-script fault, not a result.
@@ -53,6 +54,16 @@ Next step: collect S3 (subagent), S4 and S5 (teammates `p0-s4-backend`, `p0-s5-d
 
 - Ruling: S3 review minor 3 (a link of exactly 8,192 characters can grow by one in `new URL()` and be dropped at the next hop) left alone — because the same boundary existed at 2,048 and the files are `transport.js` and `child.js`, outside P0 — cost if wrong: one paid clip whose link is exactly at the limit reads "link could not be verified".
 - Ruling: the 150-second kill in `voice.js` stays — because it only reaches a child past its own 120-second request deadline, whose result is already lost.
+
+- Ruling: review claim "no test for A3.2b" rejected — `test/provider-voice-picker.test.js` has "audio that was paid for is kept when the entry is switched off | exposed to automation while it is generated"; the reviewer saw no test bodies.
+- Ruling: review claim "sync can write stale lanes" rejected — the read and the assignment in `syncNow()` are one synchronous step, and every route goes load → save → assign without an await (confirmed by the second review).
+- Ruling: A5.2 stays "not a defect" — .NET Framework never sends a loopback address to a proxy; the Windows characterization test decides.
+- Ruling: the owner-only mode of the dump and of the login file is not enforced on Windows — same as before this work; left for P1.
+- Ruling: S1-C1 confirmed by the second review, with its cost stated: a default that names a DSHProxy model is set to a lane at an automatic sync while that model is not offered (for example while its account is paused) and does not come back by itself. Base left such a default dangling. The user is told.
+
+- Ruling: FIX2 keeps the narrow clean-up pattern `login-config.<digits>.yaml` — because a wider pattern could delete a user's own file — cost if wrong: none known.
+- Ruling: three fixed pauses left in `test/p0-gateway-leaks.test.js` (L191, L213, L250) stay — because the second review found they cannot fail by slowness (negative checks, or they only weaken the scenario).
+- Note: FIX2's implementer ran `ls ~/.dshproxy` once by mistake (output discarded; nothing opened, written or called).
 
 ## State before this work (29 Nov, 21:28)
 

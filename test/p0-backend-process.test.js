@@ -105,6 +105,23 @@ test("a backend that ignores the stop signal is killed after the wait, and stop(
   assert.equal(alive(pid), false, "the backend that ignored the stop signal is still running after stop() resolved");
 });
 
+test("a stop asked for again while the backend is still exiting resolves once it has exited, like the first", withSignals, async (t) => {
+  const dir = tempDir(t);
+  const port = await freePort();
+  const configPath = path.join(dir, "config.yaml");
+  fs.writeFileSync(configPath, `port: ${port}\n`);
+  // It takes half a second to exit when told to stop.
+  const supervisor = createSupervisor({ binary: fakeProgram(dir, { answers: true, onStop: 500 }), configPath, host: "127.0.0.1", port });
+  await supervisor.start({ timeoutMs: 20000 });
+  const { pid } = supervisor.state();
+  endWithTest(t, pid);
+
+  const first = supervisor.stop();
+  await supervisor.stop();
+  assert.equal(alive(pid), false, "the second stop() resolved while the backend was still exiting");
+  await first;
+});
+
 test("a backend that did not answer in time has exited before start() reports it", withSignals, async (t) => {
   const dir = tempDir(t);
   const port = await freePort();

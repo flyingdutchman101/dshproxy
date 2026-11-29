@@ -351,9 +351,166 @@ test("a backend program that cannot be started is reported at once, not after th
   const supervisor = createSupervisor({ binary: path.join(dir, PROGRAM), configPath: path.join(dir, "config.yaml"), host: "127.0.0.1", port, log: (line) => lines.push(line) });
   const started = Date.now();
   await assert.rejects(supervisor.start({ timeoutMs: 6000 }), /^Error: The backend program could not be started: spawn .*ENOENT\.$/);
-  assert.ok(Date.now() - started < 3000, `the failure took ${Date.now() - started} ms to be reported`);
+  // Not the six seconds allowed for a first answer. Finding out that the port
+  // is free comes first, and on Windows that alone takes a second or two.
+  assert.ok(Date.now() - started < 5000, `the failure took ${Date.now() - started} ms to be reported`);
   assert.equal(supervisor.state().running, false);
   assert.equal(lines.filter((line) => /could not start/.test(line)).length, 1);
+});
+
+// A port nothing listens on.
+async function sparePort() {
+  const spare = http.createServer();
+  await new Promise((resolve) => spare.listen(0, "127.0.0.1", resolve));
+  const { port } = spare.address();
+  await new Promise((resolve) => spare.close(resolve));
+  return port;
+}
+// One turn of the event loop: every answer that was already due has been given.
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+// Waits in turns, not by a timer: it works while a test holds the clock.
+async function untilTrue(condition, what) {
+  const started = Date.now();
+  while (!condition()) {
+    assert.ok(Date.now() - started < 10000, `timed out waiting for ${what}`);
+    await turn();
+  }
+}
+
+test("a backend program that cannot be started is reported without the pause between two checks for its first answer", async (t) => {
+  const port = await sparePort();
+  const dir = tempDir(t);
+  // The clock is the test's and never moves: a report that waits for a pause to end never comes.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const supervisor = createSupervisor({ binary: path.join(dir, PROGRAM), configPath: path.join(dir, "config.yaml"), host: "127.0.0.1", port });
+  let reported = null;
+  supervisor.start({ timeoutMs: 6000 }).then(() => { reported = "started"; }, (error) => { reported = error.message; });
+  await untilTrue(() => reported, "start() to report that the program could not be started");
+  assert.match(reported, /^The backend program could not be started: spawn .*ENOENT\.$/);
+});
+
+// The supervisor with backend processes the test plays itself. `children` are
+// the ones it started: each has the process ID given here (none stands for a
+// program that could not be started), does nothing until the test makes it,
+// and notes the signals it is sent.
+function supervisorOfPlayedProcesses(t, { pid } = {}) {
+  const { EventEmitter } = require("events");
+  const children = [];
+  t.mock.method(require("child_process"), "spawn", () => {
+    const child = Object.assign(new EventEmitter(), { pid, exitCode: null, stdout: new EventEmitter(), stderr: new EventEmitter(), signals: [] });
+    child.kill = (signal = "SIGTERM") => child.signals.push(signal) > 0;
+    children.push(child);
+    return child;
+  });
+  // supervisor.js takes `spawn` when it is loaded, so it is loaded once more for this test.
+  const file = require.resolve("../src/backend/supervisor");
+  const loaded = require.cache[file];
+  delete require.cache[file];
+  const played = require(file);
+  require.cache[file] = loaded;
+  return { createSupervisor: played.createSupervisor, children };
+}
+const cannotStart = (child) => {
+  // What Node reports for a program that is not there.
+  child.exitCode = -2;
+  child.emit("error", Object.assign(new Error("spawn cli-proxy-api ENOENT"), { code: "ENOENT" }));
+};
+
+test("a backend program that fails to start while a check for its first answer is under way is reported then, not when the check ends", async (t) => {
+  const port = await sparePort();
+  const { createSupervisor: create, children } = supervisorOfPlayedProcesses(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const supervisor = create({ binary: path.join(tempDir(t), PROGRAM), configPath: "config.yaml", host: "127.0.0.1", port });
+  let reported = null;
+  supervisor.start({ timeoutMs: 60000 }).then(() => { reported = "started"; }, (error) => { reported = error.message; });
+  await untilTrue(() => children.length === 1, "the backend program to be started");
+  // Something takes the connection on the backend's port and says nothing, so
+  // the check for a first answer stays open (for two seconds, left alone).
+  const taken = [];
+  const silent = require("net").createServer((socket) => {
+    socket.on("error", () => {});
+    taken.push(socket);
+  });
+  await new Promise((resolve) => silent.listen(port, "127.0.0.1", resolve));
+  t.after(() => {
+    for (const socket of taken) socket.destroy();
+    silent.close();
+  });
+  // Each pause between two checks ends as soon as it has begun.
+  await untilTrue(() => {
+    t.mock.timers.tick(300);
+    return taken.length === 1;
+  }, "a check for the first answer to reach the port");
+  assert.equal(reported, null);
+
+  cannotStart(children[0]);
+  await turn();
+  assert.equal(reported, "The backend program could not be started: spawn cli-proxy-api ENOENT.", "the failure was not reported while the check for a first answer was still open");
+  assert.equal(supervisor.state().running, false);
+});
+
+test("a stop asked for again while the backend is still exiting ends when the backend has exited, like the first", async (t) => {
+  const port = await sparePort();
+  const { createSupervisor: create, children } = supervisorOfPlayedProcesses(t, { pid: 4321 });
+  const supervisor = create({ binary: path.join(tempDir(t), PROGRAM), configPath: "config.yaml", host: "127.0.0.1", port });
+  const starting = supervisor.start({ timeoutMs: 60000 });
+  await untilTrue(() => children.length === 1, "the backend program to be started");
+  const [backend] = children;
+  // The backend answers on its port.
+  const answering = http.createServer((_request, response) => response.end('{"data":[]}'));
+  await new Promise((resolve) => answering.listen(port, "127.0.0.1", resolve));
+  t.after(() => {
+    answering.closeAllConnections();
+    answering.close();
+  });
+  await starting;
+  assert.deepEqual(supervisor.state(), { running: true, pid: 4321, restarts: 0 });
+
+  // From here the clock is the test's: no wait of the stop ends by itself.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ended = [];
+  supervisor.stop().then(() => ended.push("first"));
+  supervisor.stop().then(() => ended.push("second"));
+  supervisor.stop().then(() => ended.push("third"));
+  await turn();
+  assert.deepEqual(ended, [], "a stop ended while the backend was still exiting");
+  assert.deepEqual(backend.signals, ["SIGTERM"], "the backend is told to stop once");
+
+  backend.exitCode = 0;
+  backend.emit("exit", 0, null);
+  await turn();
+  assert.deepEqual(ended.sort(), ["first", "second", "third"]);
+  // Nothing is under way any more: a later stop ends at once.
+  await supervisor.stop();
+  assert.equal(supervisor.state().running, false);
+});
+
+test("a stop that arrives before the backend program has failed to start ends when it has failed, not after the wait for an exit", async (t) => {
+  const port = await sparePort();
+  const lines = [];
+  const { createSupervisor: create, children } = supervisorOfPlayedProcesses(t);
+  // The clock is the test's and never moves: the twelve seconds a stop waits for an exit never pass.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const supervisor = create({ binary: path.join(tempDir(t), PROGRAM), configPath: "config.yaml", host: "127.0.0.1", port, log: (line) => lines.push(line) });
+  let started = null;
+  supervisor.start({ timeoutMs: 60000 }).then(() => { started = "started"; }, (error) => { started = error.message; });
+  await untilTrue(() => children.length === 1, "the backend program to be started");
+
+  let stopped = false;
+  supervisor.stop().then(() => { stopped = true; });
+  await turn();
+  assert.equal(stopped, false, "the stop ended before the program had either started or failed");
+
+  cannotStart(children[0]);
+  await turn();
+  assert.equal(stopped, true, "the stop was still waiting for an exit, which a program that never started cannot report");
+  assert.deepEqual(lines, ["backend could not start: spawn cli-proxy-api ENOENT"]);
+  // start() ends too: with a pause between two checks, if it was in one.
+  await untilTrue(() => {
+    t.mock.timers.tick(300);
+    return started;
+  }, "start() to end");
+  assert.match(started, /^The backend (exited while starting|program could not be started)/);
 });
 
 test("a saved key decrypts with its key and with no other", () => {

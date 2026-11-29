@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 
 const CLI = path.join(__dirname, "..", "bin", "dshproxy.js");
 
@@ -100,28 +100,47 @@ function signInHome(t, ending = 0) {
   });
   const liveFile = path.join(home, "backend-config.yaml");
   fs.writeFileSync(liveFile, live);
-  const own = path.join(home, "login-config.yaml");
-  return { home, seen, live, liveFile, own };
+  // Each sign-in has a configuration of its own, named after its process.
+  // `left()`: the sign-in configurations in the data folder right now.
+  // `old`: the one name earlier versions used for every sign-in.
+  const ownOf = (pid) => path.join(home, `login-config.${pid}.yaml`);
+  const left = () => fs.readdirSync(home).filter((name) => name.startsWith("login-config")).sort();
+  return { home, seen, live, liveFile, ownOf, left, old: path.join(home, "login-config.yaml") };
+}
+
+const ENV = (home) => ({ ...process.env, DSHPROXY_HOME: home, DSH_HOME: path.join(home, "no-deepseek-harness") });
+// The real CLI again, from a shell that runs `before` first and then becomes
+// the CLI. So the CLI has the shell's process ID, which `before` knows as $$.
+function runAfter(home, before, args) {
+  return spawnSync("/bin/sh", ["-c", `${before}\nexec "$0" "$@"`, process.execPath, CLI, ...args], { encoding: "utf8", env: ENV(home) });
+}
+async function until(check, what) {
+  for (const started = Date.now(); !check();) {
+    assert.ok(Date.now() - started < 30000, `timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 const onMacOnly = process.platform === "win32" ? { skip: "the stand-in sign-in program is a shell script" } : {};
 
 test("signing in from the command line leaves the running gateway's backend configuration as it is", (t) => {
-  const { home, live, liveFile, own } = signInHome(t);
+  const { home, live, liveFile, left } = signInHome(t);
   const login = run(home, ["login", "claude"]);
   if (process.platform !== "win32") assert.equal(login.status, 0, login.stderr);
   const after = require("yaml").parse(fs.readFileSync(liveFile, "utf8"));
   assert.equal(after.management["secret-key"], "k".repeat(64), "the sign-in removed the Management API key the running gateway uses");
   assert.deepEqual((after["api-keys"]?.["openai-compatibility"] || []).map((group) => group.name), ["deepseek", "litellm"], "the sign-in removed the custom endpoint");
   assert.equal(fs.readFileSync(liveFile, "utf8"), live);
-  assert.equal(fs.existsSync(own), false, "the sign-in's own configuration was left behind");
+  assert.deepEqual(left(), [], "the sign-in's own configuration was left behind");
 });
 
 test("the sign-in program gets a configuration of its own, private to this account and without any API key", onMacOnly, (t) => {
-  const { home, seen, liveFile, own } = signInHome(t);
+  const { home, seen, liveFile, ownOf } = signInHome(t);
   const login = run(home, ["login", "claude"]);
   assert.equal(login.status, 0, login.stderr);
   assert.match(login.stdout, /Signed in\./);
+  // The file is this sign-in's: its name carries the process ID of the command.
+  const own = ownOf(login.pid);
   assert.deepEqual(fs.readFileSync(path.join(seen, "started-with"), "utf8").trim().split("\n"), ["-config", own, "-claude-login"]);
   assert.notEqual(own, liveFile);
   const given = fs.readFileSync(path.join(seen, "given-config.yaml"), "utf8");
@@ -143,7 +162,7 @@ test("the sign-in's own configuration is removed however the sign-in ends", onMa
   assert.equal(failure.status, 1);
   assert.match(failure.stderr, /Sign-in ended with exit code 3\./);
   assert.equal(fs.existsSync(path.join(failed.seen, "given-config.yaml")), true, "the sign-in program did not run");
-  assert.equal(fs.existsSync(failed.own), false, "left behind after a failed sign-in");
+  assert.deepEqual(failed.left(), [], "left behind after a failed sign-in");
 
   // The sign-in program is killed.
   const killed = signInHome(t, "killed");
@@ -151,7 +170,7 @@ test("the sign-in's own configuration is removed however the sign-in ends", onMa
   assert.equal(cut.status, 1);
   assert.match(cut.stderr, /Sign-in ended with exit code 1\./);
   assert.equal(fs.existsSync(path.join(killed.seen, "given-config.yaml")), true, "the sign-in program did not run");
-  assert.equal(fs.existsSync(killed.own), false, "left behind after a killed sign-in");
+  assert.deepEqual(killed.left(), [], "left behind after a killed sign-in");
 
   // The command throws: the sign-in program cannot be run, or the provider is unknown.
   const broken = signInHome(t);
@@ -159,30 +178,112 @@ test("the sign-in's own configuration is removed however the sign-in ends", onMa
   const refused = run(broken.home, ["login", "claude"]);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /EACCES/);
-  assert.equal(fs.existsSync(broken.own), false, "left behind after a sign-in program that could not be run");
+  assert.deepEqual(broken.left(), [], "left behind after a sign-in program that could not be run");
   const unknown = run(broken.home, ["login", "nobody"]);
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /Unknown provider "nobody"/);
-  assert.equal(fs.existsSync(broken.own), false, "left behind after an unknown provider");
+  assert.deepEqual(broken.left(), [], "left behind after an unknown provider");
   for (const { live, liveFile } of [failed, killed, broken]) assert.equal(fs.readFileSync(liveFile, "utf8"), live);
 });
 
 test("a link or a leftover file where the sign-in's configuration goes is replaced, never written through", onMacOnly, (t) => {
-  const { home, seen, own } = signInHome(t);
+  const { home, seen, ownOf, left } = signInHome(t);
   const elsewhere = path.join(home, "someone-elses-file");
   fs.writeFileSync(elsewhere, "not to be touched\n");
-  fs.symlinkSync(elsewhere, own);
-  assert.equal(run(home, ["login", "claude"]).status, 0);
+  // A link is put where this very sign-in's configuration goes, just before it starts.
+  const linked = runAfter(home, `ln -s "$DSHPROXY_HOME/someone-elses-file" "$DSHPROXY_HOME/login-config.$$.yaml"`, ["login", "claude"]);
+  assert.equal(linked.status, 0, linked.stderr);
+  assert.deepEqual(fs.readFileSync(path.join(seen, "started-with"), "utf8").trim().split("\n"), ["-config", ownOf(linked.pid), "-claude-login"]);
   assert.equal(fs.readFileSync(elsewhere, "utf8"), "not to be touched\n");
   assert.match(fs.readFileSync(path.join(seen, "given-listing"), "utf8"), /^-rw-------/);
+  assert.deepEqual(left(), []);
 
-  // A file a cut-short sign-in left, readable by others.
-  fs.writeFileSync(own, "left over\n", { mode: 0o644 });
-  fs.chmodSync(own, 0o644);
-  assert.equal(run(home, ["login", "claude"]).status, 0);
+  // A file a sign-in that was killed left there (a later process got its ID), readable by others.
+  fs.rmSync(path.join(seen, "given-config.yaml"));
+  const leftover = runAfter(home, `printf 'left over\\n' > "$DSHPROXY_HOME/login-config.$$.yaml" && chmod 644 "$DSHPROXY_HOME/login-config.$$.yaml"`, ["login", "claude"]);
+  assert.equal(leftover.status, 0, leftover.stderr);
+  assert.deepEqual(fs.readFileSync(path.join(seen, "started-with"), "utf8").trim().split("\n"), ["-config", ownOf(leftover.pid), "-claude-login"]);
   assert.match(fs.readFileSync(path.join(seen, "given-listing"), "utf8"), /^-rw-------/);
   assert.match(fs.readFileSync(path.join(seen, "given-config.yaml"), "utf8"), /auth-dir/);
-  assert.equal(fs.existsSync(own), false);
+  assert.deepEqual(left(), []);
+});
+
+// Two sign-ins at the same moment, as from two terminals. The stand-in sign-in
+// program of the first waits until the test lets it go on (for half a minute
+// at most, so it can never be left running); the second ends at once.
+test("two sign-ins at the same time each have a configuration of their own: neither takes the other's away", onMacOnly, async (t) => {
+  const { home, seen, ownOf, left } = signInHome(t);
+  fs.writeFileSync(path.join(seen, "cli-proxy-api"), [
+    "#!/bin/sh",
+    "if mkdir ./first 2>/dev/null; then",
+    "  printf '%s\\n' \"$2\" > ./first/config-path",
+    "  tries=0",
+    "  while [ ! -e ./go-on ] && [ $tries -lt 600 ]; do sleep 0.05; tries=$((tries + 1)); done",
+    "  cp \"$2\" ./first/given-config.yaml || exit 7",
+    "else",
+    "  printf '%s\\n' \"$2\" > ./second-config-path",
+    "  cp \"$2\" ./second-given-config.yaml || exit 8",
+    "fi",
+    "exit 0",
+    ""
+  ].join("\n"), { mode: 0o700 });
+  const goOn = () => fs.writeFileSync(path.join(seen, "go-on"), "");
+
+  const first = spawn(process.execPath, [CLI, "login", "claude"], { env: ENV(home), stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  for (const stream of [first.stdout, first.stderr]) stream.on("data", (chunk) => { said += chunk; });
+  const firstEnded = new Promise((resolve) => first.once("close", resolve));
+  try {
+    const firstPath = path.join(seen, "first", "config-path");
+    await until(() => fs.existsSync(firstPath) || first.exitCode !== null, "the first sign-in to be under way");
+    assert.equal(first.exitCode, null, said);
+    const firstConfig = fs.readFileSync(firstPath, "utf8").trim();
+
+    // The second sign-in comes and goes while the first is still under way.
+    const second = run(home, ["login", "claude"]);
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(fs.existsSync(firstConfig), true, "the second sign-in removed the configuration the first is still using");
+    const secondConfig = fs.readFileSync(path.join(seen, "second-config-path"), "utf8").trim();
+    assert.deepEqual([firstConfig, secondConfig], [ownOf(first.pid), ownOf(second.pid)]);
+    assert.match(fs.readFileSync(path.join(seen, "second-given-config.yaml"), "utf8"), /auth-dir/);
+    assert.deepEqual(left(), [path.basename(firstConfig)], "the second sign-in left its configuration behind");
+
+    goOn();
+    assert.equal(await firstEnded, 0, said);
+    assert.match(fs.readFileSync(path.join(seen, "first", "given-config.yaml"), "utf8"), /auth-dir/);
+    assert.deepEqual(left(), []);
+  } finally {
+    // However the test ends, the first sign-in is not left waiting.
+    goOn();
+    await firstEnded;
+  }
+});
+
+// A sign-in that was killed cannot remove its file (it holds no secret). The
+// next sign-in clears such files away once they are a day old, and the file of
+// earlier versions, which had one name for every sign-in. The process IDs
+// here are ones no process has: odd, and above what macOS gives out.
+test("a sign-in clears away the configurations of sign-ins long over, and leaves a recent one alone", (t) => {
+  const { home, ownOf, left, old } = signInHome(t);
+  const hoursAgo = (hours) => new Date(Date.now() - hours * 60 * 60 * 1000);
+  const elsewhere = path.join(home, "someone-elses-file");
+  fs.writeFileSync(elsewhere, "not to be touched\n");
+  fs.writeFileSync(ownOf(9000001), "left two days ago\n");
+  fs.utimesSync(ownOf(9000001), hoursAgo(48), hoursAgo(48));
+  fs.writeFileSync(ownOf(9000003), "another sign-in, still under way\n");
+  fs.utimesSync(ownOf(9000003), hoursAgo(23), hoursAgo(23));
+  if (process.platform === "win32") fs.writeFileSync(old, "left by an earlier version\n");
+  else {
+    // Links are removed, never followed: one under the old name, and an old one under a sign-in's name.
+    fs.symlinkSync(elsewhere, old);
+    fs.symlinkSync(elsewhere, ownOf(9000005));
+    fs.lutimesSync(ownOf(9000005), hoursAgo(48), hoursAgo(48));
+  }
+  const login = run(home, ["login", "claude"]);
+  if (process.platform !== "win32") assert.equal(login.status, 0, login.stderr);
+  assert.deepEqual(left(), ["login-config.9000003.yaml"]);
+  assert.equal(fs.readFileSync(ownOf(9000003), "utf8"), "another sign-in, still under way\n");
+  assert.equal(fs.readFileSync(elsewhere, "utf8"), "not to be touched\n");
 });
 
 test("an empty API key is refused and nothing is saved", (t) => {

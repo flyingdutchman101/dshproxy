@@ -42,6 +42,31 @@ test('a Foreplay request cancelled while the exposure answer is awaited is not r
   assert.equal(await pending,'Request cancelled. No request sent.');assert.equal(f.calls,0);
 });
 
+// P0 fix round 2 (F5). Cancelled while the exposure answer is on its way, a request does nothing at all:
+// it writes no quote, and it does not use up the quote it was confirming.
+test('a Foreplay request for a quote cancelled while the exposure answer is awaited writes no quote',async()=>{
+  const f=await quotedForeplay(),check=held(),controller=new AbortController();
+  const folder=path.join(f.home,'provider-picker-requests'),before=fs.readdirSync(folder).sort();
+  const pending=f.ask(check.exposed,{...f.body,messages:[{role:'user',content:'search hats'}]},{signal:controller.signal});
+  const resolve=await check.next();
+  controller.abort();resolve(false);
+  assert.equal(await pending,'Request cancelled. No request sent.');
+  assert.deepEqual(fs.readdirSync(folder).sort(),before);assert.equal(f.calls,0);
+});
+
+test('a Foreplay confirmation cancelled while the exposure answer is awaited leaves its quote unused',async()=>{
+  const f=await quotedForeplay(),check=held(),controller=new AbortController();
+  const folder=path.join(f.home,'provider-picker-requests'),before=fs.readdirSync(folder).sort();
+  const pending=f.ask(check.exposed,f.confirm,{signal:controller.signal});
+  const resolve=await check.next();
+  controller.abort();resolve(false);
+  assert.equal(await pending,'Request cancelled. No request sent.');
+  assert.deepEqual(fs.readdirSync(folder).sort(),before,'the cancelled request claimed the quote');assert.equal(f.calls,0);
+  // Nothing was claimed: asked again and not cancelled, the same quote is good for exactly one request.
+  assert.match(await f.ask(()=>false),/ad-1/);assert.equal(f.calls,1);
+  assert.match(await f.ask(()=>false),/already been used/);assert.equal(f.calls,1);
+});
+
 for(const [how,exposed] of [['rejects',()=>Promise.reject(Error('fixture'))],['throws',()=>{throw Error('fixture');}]]) test(`an exposure check that ${how} counts as exposed: the refusal says nothing was sent, with no word of credits`,async()=>{
   const f=await quotedForeplay();
   // Asked for a quote, then asked to confirm one: the same refusal, and nothing is spent.

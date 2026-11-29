@@ -208,7 +208,13 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     // ports and the rest stay as they were at the start.
     const saved = settingsFile.load(state.home);
     const primaryChanged = JSON.stringify(saved.primary) !== JSON.stringify(settings.primary);
-    Object.assign(settings, { lanes: saved.lanes, models: saved.models, primary: saved.primary });
+    const taken = { lanes: saved.lanes, models: saved.models, primary: saved.primary };
+    // What is on offer was worked out from the settings in use until now. If
+    // the file says otherwise, it is worked out again at the next request and
+    // not when its few seconds are over: a model the file switches off must
+    // not go on serving meanwhile.
+    if (JSON.stringify(taken) !== JSON.stringify({ lanes: settings.lanes, models: settings.models, primary: settings.primary })) offered.at = 0;
+    Object.assign(settings, taken);
     if (primaryChanged) order.refresh();
     state = await app.snapshot(state.home);
     // The chat models and the video entries that are switched on.
@@ -427,8 +433,10 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         if (new Set(ladder).size !== ladder.length) throw new Error("A model cannot appear twice on one lane.");
         const current = settingsFile.load(state.home);
         const from = previousName === undefined ? laneName : String(previousName);
-        if (!current.lanes[from]) throw new Error(`There is no lane called ${from} to change.`);
-        if (laneName !== from && current.lanes[laneName]) throw new Error(`There is already a lane called ${laneName}.`);
+        // Only the file's own lanes count: "constructor" and the other names every object
+        // carries are not lanes, and are not taken either.
+        if (!Object.hasOwn(current.lanes, from)) throw new Error(`There is no lane called ${from} to change.`);
+        if (laneName !== from && Object.hasOwn(current.lanes, laneName)) throw new Error(`There is already a lane called ${laneName}.`);
         // A lane may name a model that cannot serve right now (its rung then shows ✗); what it
         // may not name is a model the gateway does not know at all. A custom endpoint's models
         // are known.

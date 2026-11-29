@@ -1,0 +1,26 @@
+served by: gemini-4-carbon-high
+
+**(1) Regressions introduced**
+- `src/daemon.js:139, 211` — **MAJOR**: `syncNow()` updates `settings.models` and `settings.lanes` without resetting `offered.at` (L135). Scenario: a request warms `offered`, then within `ACCOUNT_CACHE_MS` a model is disabled in `settings.json` and `syncNow()` runs; `isAvailable()` keeps routing to the disabled model until `ACCOUNT_CACHE_MS` expires.
+- `src/daemon.js:223` — **MINOR** (weighing Ruling S1-C1): Passing `lanes: state.settings.lanes` in automatic `syncNow()` resets a user's intentionally selected picker default (e.g. a video entry) in DeepSeek Harness back to a lane whenever an unrelated background refresh (account token or model toggle) changes `offeredNow`'s fingerprint.
+
+**(2) Paid-call safety**
+- `src/provider-picker/index.js:62-65` — **MINOR**: `options.signal?.aborted` is checked at L58 before `await exposed()`, but not re-checked at L65 after `exposed()` settles. Scenario: a caller aborts while `exposed()` is pending; a `'prompt'` turn still writes a quote file and answers, and a `'confirm'` turn proceeds into quote lookup/claim instead of returning `'Request cancelled. No request sent.'` immediately.
+
+**(3) Races, leaks, hangs, unhandled promise rejections**
+- `src/daemon.js:209-223` — **MAJOR**: `syncNow()` loads `saved` before `state = await app.snapshot(state.home)` and passes `state.settings.lanes` (not `settings.lanes`) to `profile.apply`. Scenario: `POST lanes/set` saves new lanes while `app.snapshot` awaits I/O after reading the old file; `syncNow()` writes stale `state.settings.lanes` to Harness and leaves `state.settings` stale.
+- `src/backend/supervisor.js:187-195` — **MAJOR**: `stop()` sets `child = null` synchronously before `exiting` terminates. Scenario: a second caller awaits `supervisor.stop()` while the first `stop()` is in its 10s+2s `SIGTERM`/`SIGKILL` wait; the second call sees `!exiting` and resolves immediately while the backend still holds the port.
+- `src/backend/supervisor.js:168-175` — **MINOR**: `spawn` emits `"error"` on next tick, so `start()` runs `await answers(host, port)` once before checking `spawnError`. Scenario: `binary` fails with `ENOENT` while a stray process answers on `host:port`; `start()` logs `PID undefined` and resolves instead of throwing `spawnError`.
+- `src/cli.js:599-606` — **MINOR**: Fixed `login-config.yaml` path races across concurrent logins. Scenario: two terminals run `dshproxy login`; the first finishes or fails and its `finally` deletes `login-config.yaml` before the second's backend reads it (and `SIGINT` exits without running `finally`).
+- `src/control.js:60` — **MINOR**: Checks `res.destroyed` without `res.headersSent || res.writableEnded`. Scenario: if an error path calls `send()` after headers were flushed on a still-open socket, `res.writeHead()` throws `ERR_HTTP_HEADERS_SENT`.
+
+**(4) Security of written files**
+- `src/gateway/server.js:317` & `src/cli.js:601` — **MINOR**: Both rely on POSIX `mode: 0o600`, which Node ignores on Windows (unlike `src/provider-picker/voice.js:104`'s explicit PowerShell DACL), and tests skip Windows (`{ skip: posix }`, `onMacOnly`). Scenario: on Windows with `TEMP` or `DSHPROXY_HOME` pointed at a shared folder without restrictive inherited ACLs (e.g. `C:\Temp`), `dshproxy-last-failed.json` (request URL and 2 KB of upstream error text) and `login-config.yaml` are readable by other local users.
+
+**(5) C# `Cli.Quote` (`CommandLineToArgvW`) and `AcpGuardian` exit code**
+- no finding.
+
+**(6) Test coverage against criteria**
+- `src/provider-picker/voice.js:118` (A3.2b) — **BLOCKER**: L118 removes the post-spend `!allowed()` check so paid audio is not deleted when an entry is disabled or exposed mid-generation, but no new test exercises this (nor disabling/cancelling a voice request while `exposed()` is awaited), violating Spec R1.
+- `app/DSHProxyApp.cs` (~L446-480, A5.2) — **MAJOR**: `GatewayControl.Call` does not set `request.Proxy = null` and no ruling marks A5.2 "not a defect". Scenario: .NET Framework's default WinINET proxy bypasses `127.0.0.1` unless `<-loopback>` or a PAC script is active, so a test without `<-loopback>`/PAC passes on `8692246` while corporate PAC/`<-loopback>` hosts still proxy loopback control calls.
+- `src/daemon.js:139, 209` (A1.2) & `app-macos/Sources/DSHProxyApp/LaneEditor.swift:35` (A5.4) — **MINOR**: New A1.2 tests omit saving via control routes and disabling a model while `offered` is cached; A5.4 has no Swift test executing `LaneEditorSheet.nameProblem` (only static source inspection).

@@ -60,6 +60,8 @@ function create({ home, exposed = () => true, context = {} }) {
         // but false refuses. A check that fails counts as exposed, as in the video picker: nothing was sent.
         let hidden = false;
         try { hidden = (await exposed()) === false; } catch { /* Stays exposed. */ }
+        // A request cancelled during that wait stops here: it writes no quote and claims none.
+        if (options.signal?.aborted) return write('Request cancelled. No request sent.');
         // The switch is read only after that answer, and nothing is awaited from here to the paid call:
         // an entry switched off while the answer was on its way is not run.
         if (!hidden || !settings.enabled(home) || body?.model !== settings.ID) {

@@ -103,6 +103,10 @@ function createSupervisor({ binary, configPath, host, port, pidFile = null, log 
   let stopping = false;
   let restartTimer = null;
   let spawnError = null;
+  // Tells start() that the process it is waiting for has gone.
+  let gone = () => {};
+  // The stop under way, while there is one.
+  let stopped = null;
   const restarts = [];
 
   const recordPid = (pid) => {
@@ -130,9 +134,13 @@ function createSupervisor({ binary, configPath, host, port, pidFile = null, log 
       if (proc.pid || child !== proc) return;
       child = null;
       spawnError = error;
+      gone();
     });
     proc.on("exit", (code) => {
-      if (child === proc) child = null;
+      if (child === proc) {
+        child = null;
+        gone();
+      }
       if (stopping) return;
       log(`backend exited with code ${code}`);
       scheduleRestart();
@@ -165,16 +173,21 @@ function createSupervisor({ binary, configPath, host, port, pidFile = null, log 
     if (await portInUse(host, port)) throw new Error(`Port ${port} is already in use. Stop the program using it or change "backendPort" in settings.json.`);
     stopping = false;
     spawnError = null;
+    // A process that has gone ends the wait for its answer and the pause after
+    // it, so it is reported then and not when they would have ended.
+    const left = new Promise((resolve) => {
+      gone = () => resolve(false);
+    });
     const proc = launch();
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (child !== proc && spawnError) throw new Error(`The backend program could not be started: ${spawnError.message}.`);
       if (child !== proc) throw new Error("The backend exited while starting. See the log lines above.");
-      if (await answers(host, port)) {
+      if (await Promise.race([answers(host, port), left])) {
         log(`backend ready on ${host}:${port} (PID ${proc.pid})`);
         return;
       }
-      await sleep(300);
+      if (child === proc) await Promise.race([sleep(300), left]);
     }
     // The caller is told only once the process has gone, so the port is free.
     await stop();
@@ -183,7 +196,8 @@ function createSupervisor({ binary, configPath, host, port, pidFile = null, log 
 
   // Resolves once the backend process has exited. A backend that has not
   // exited 10 s after the stop signal ignores it: it is killed, so it cannot
-  // keep the port, and the wait ends 2 s later at most.
+  // keep the port, and the wait ends 2 s later at most. Asked again while a
+  // stop is under way, it resolves when that stop does.
   function stop() {
     stopping = true;
     clearTimeout(restartTimer);
@@ -191,17 +205,26 @@ function createSupervisor({ binary, configPath, host, port, pidFile = null, log 
     if (child) child.kill();
     child = null;
     if (pidFile) fs.rmSync(pidFile, { force: true });
-    if (!exiting || exiting.exitCode !== null) return Promise.resolve();
-    return new Promise((resolve) => {
+    if (!exiting || exiting.exitCode !== null) return stopped || Promise.resolve();
+    const exited = new Promise((resolve) => {
       let timer = setTimeout(() => {
         exiting.kill("SIGKILL");
         timer = setTimeout(resolve, 2000);
       }, 10000);
-      exiting.once("exit", () => {
+      const end = () => {
         clearTimeout(timer);
         resolve();
-      });
+      };
+      exiting.once("exit", end);
+      // A program that could not be spawned never reports an exit: its error
+      // is the end of it.
+      if (!exiting.pid) exiting.once("error", end);
     });
+    const mine = Promise.all([stopped, exited]).then(() => {
+      if (stopped === mine) stopped = null;
+    });
+    stopped = mine;
+    return mine;
   }
 
   return { start, stop, state: () => ({ running: Boolean(child), pid: child?.pid ?? null, restarts: restarts.length }) };
