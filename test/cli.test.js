@@ -62,7 +62,7 @@ test("the status for the Windows app is one JSON document without key values", (
   assert.deepEqual(status.loginProviders.map((item) => item.key), ["codex", "claude", "antigravity", "kimi"]);
   const main = status.lanes.find((lane) => lane.name === "main");
   assert.deepEqual(main.ladder.find((rung) => rung.model === "deepseek/deepseek-v4-pro"), { model: "deepseek/deepseek-v4-pro", available: true, coolingUntil: null });
-  assert.equal(main.ladder.find((rung) => rung.model === "gpt-6-astra").available, false);
+  assert.equal(main.ladder.find((rung) => rung.model === "gpt-6.2-sol").available, false);
   assert.ok(status.models.includes("lane-main"));
 });
 
@@ -102,10 +102,10 @@ test("routing presets can be listed and used from the command line", (t) => {
   const use = run(home, ["preset", "use", "cheap"]);
   assert.equal(use.status, 0, use.stderr);
   const saved = JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8"));
-  // Stored as earlier versions store the preset (no auto lane), read back whole.
-  const { auto, ...older } = require("../src/presets").get("cheap").lanes;
-  assert.deepEqual(saved.lanes, older);
-  assert.deepEqual(require("../src/settings").load(home).lanes, { ...older, auto });
+  // Stored as earlier versions stored the cheap preset, read back as today's.
+  assert.deepEqual(saved.lanes.reviewer, ["gemini-3.8-flash-high", "deepseek/deepseek-flash", "claude-haiku-5-5"]);
+  assert.equal(saved.lanes.auto, undefined);
+  assert.deepEqual(require("../src/settings").load(home).lanes, require("../src/presets").get("cheap").lanes);
 
   const status = JSON.parse(run(home, ["status", "--json"]).stdout);
   assert.deepEqual(status.routing.active, { name: "cheap", label: "Cheap production" });

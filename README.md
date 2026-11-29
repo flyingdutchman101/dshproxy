@@ -160,25 +160,25 @@ The first `start` or `login` downloads the CLIProxyAPI release named in [backend
 
 ## Lanes
 
-The default ladders follow the model ladder in the DeepSeek Harness working defaults:
+The default ladders are organized by role (research and sources: [docs/work/0024-model-lanes/research.md](docs/work/0024-model-lanes/research.md)). Main and builder use the high-quota strong tier, architect the scarce top tier, scout and auto the bulk tier. The first rungs rotate ChatGPT, Claude and Google, and paid API models come last:
 
 | Lane | Ladder |
 |---|---|
-| `lane-main` | `gpt-6-astra`, `claude-fable-5-2`, `claude-opus-5-5`, `gemini-4-carbon-high`, `deepseek/deepseek-v4-pro` |
-| `lane-scout` | `claude-haiku-5-5`, `gemini-3.8-flash-high`, `gpt-6-luna`, `deepseek/deepseek-flash`, `qwen/qwen3.8-flash` |
-| `lane-builder` | `gpt-6-astra`, `claude-sonnet-5-5`, `deepseek/deepseek-v4-pro`, `gemini-4-argon-high` |
-| `lane-architect` | `claude-fable-5-2`, `gpt-6.1-terra`, `claude-opus-5-5`, `deepseek/deepseek-v4-pro`, `gemini-4-argon-high` |
-| `lane-reviewer` | `gemini-4-carbon-high`, `deepseek/deepseek-v4-pro`, `claude-opus-5-5` |
-| `lane-google` | `gemini-3.8-flash-high`, `gemini-4-carbon-high`, `gemini-4-hydrogen-xhigh`, `gemini-3.8-flash-tiered` |
-| `lane-auto` | `claude-sonnet-5-5`, `gpt-6-luna`, `gemini-4-argon-high`, `gemini-3.8-flash-high`, `claude-haiku-5-5`, `kimi-k3`, `deepseek/deepseek-v4-pro`, `deepseek/deepseek-flash` |
+| `lane-main` | `gpt-6.2-sol`, `claude-opus-5-5`, `gemini-4-neon-xhigh`, `ag-c55o-high`, `deepseek/deepseek-v4-pro` |
+| `lane-scout` | `gpt-6-luna`, `claude-haiku-5-5`, `gemini-3.5-flash-lite`, `gemini-4-hydrogen-xhigh`, `deepseek/deepseek-flash`, `qwen/qwen3.8-flash` |
+| `lane-builder` | `gpt-6.2-sol`, `claude-sonnet-5-5`, `gemini-4-hydrogen-xhigh`, `gpt-6.1-sol`, `deepseek/deepseek-v4-pro`, `deepseek/deepseek-flash` |
+| `lane-architect` | `claude-fable-5-2`, `gpt-6.2-astra`, `gemini-4-carbon-high`, `claude-opus-5-5`, `deepseek/deepseek-v4-pro` |
+| `lane-reviewer` | `gemini-4-carbon-high`, `claude-opus-5-5`, `gemini-4-neon-xhigh`, `ag-c55o-high`, `deepseek/deepseek-v4-pro` |
+| `lane-google` | `gemini-4-neon-xhigh`, `gemini-4-carbon-high`, `gemini-4-hydrogen-xhigh`, `gemini-3.5-flash-lite` |
+| `lane-auto` | `gpt-6-luna`, `claude-haiku-5-5`, `gemini-4-hydrogen-xhigh`, `claude-sonnet-5-5`, `gpt-6.2-sol`, `gemini-3.5-flash-lite`, `deepseek/deepseek-flash`, `qwen/qwen3.8-flash` |
 
 The reviewer ladder has no GPT model. The main and builder lanes start on GPT, and the gateway cannot check which model wrote the code under review.
 
 ### `lane-auto` for swarms
 
-Use `lane-auto` as the model for parallel workers such as subagents, teammates or workflow fan-out. Every other lane starts each conversation on its first rung, so ten parallel workers all wait on one model until it answers 429. `lane-auto` starts each **new** conversation, or one whose model is cooling, on the least busy of its subscription rungs: Claude, ChatGPT, Gemini and Kimi models with no per-request bill. Busy is counted first per account, because models of one account share its rate limit, then per model. Requests on every lane count, so `lane-auto` also avoids an account that `lane-main` is using. Parallel workers therefore spread across your accounts from the start. A conversation then stays on the model that answered it, which keeps the prompt cache warm. When a model hits its limit, the conversation fails over as usual. The paid API rungs, `deepseek/…`, are only used after every subscription rung is cooling or unavailable.
+Use `lane-auto` as the model for parallel workers such as subagents, teammates or workflow fan-out. Every other lane starts each conversation on its first rung, so ten parallel workers all wait on one model until it answers 429. `lane-auto` starts each **new** conversation, or one whose model is cooling, on the least busy of its subscription rungs: Claude, ChatGPT and Gemini models with no per-request bill. Busy is counted first per account, because models of one account share its rate limit, then per model. Requests on every lane count, so `lane-auto` also avoids an account that `lane-main` is using. Parallel workers therefore spread across your accounts from the start. A conversation then stays on the model that answered it, which keeps the prompt cache warm. When a model hits its limit, the conversation fails over as usual. The paid API rungs, `deepseek/…`, are only used after every subscription rung is cooling or unavailable.
 
-Each preset has its own `auto` ladder. The cheap preset uses only Haiku, Flash and Kimi models before its paid backups. Existing installations get the lane with `dshproxy preset use <performance|balanced|cheap>` followed by `dsh apply`, or by adding a lane named `auto` in the lane editor. `lane-auto` is a gateway lane. It is not the opt-in `dshproxy-auto` picker, which stays default-off.
+Each preset has its own `auto` ladder. The cheap preset uses only Luna, Haiku, Hydrogen and Flash Lite before its paid backups. Existing installations get the lane with `dshproxy preset use <performance|balanced|cheap>` followed by `dsh apply`, or by adding a lane named `auto` in the lane editor. `lane-auto` is a gateway lane. It is not the opt-in `dshproxy-auto` picker, which stays default-off.
 
 ### Forced models are strict
 

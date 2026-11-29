@@ -2,9 +2,9 @@
 const LADDERS = new Map(Object.entries({
   lead: ['gpt-6.2-astra', 'claude-sonnet-5-5', 'gemini-4-neon-xhigh', 'deepseek/deepseek-v4-pro'],
   architect: ['claude-fable-5-2', 'gpt-6.2-astra', 'gemini-4-neon-xhigh', 'claude-opus-5-5'],
-  builder: ['claude-sonnet-5-5', 'gpt-6.1-terra', 'gemini-4-argon-high', 'deepseek/deepseek-v4-pro'],
-  scout: ['claude-haiku-5-5', 'gemini-3.8-flash-high', 'qwen/qwen3.8-flash', 'gpt-6-luna'],
-  bulk: ['gemini-3.8-flash-high', 'gpt-6-luna', 'qwen/qwen3.8-flash', 'deepseek/deepseek-flash'],
+  builder: ['claude-sonnet-5-5', 'gpt-6.2-sol', 'gemini-4-hydrogen-xhigh', 'deepseek/deepseek-v4-pro'],
+  scout: ['claude-haiku-5-5', 'gemini-3.5-flash-lite', 'qwen/qwen3.8-flash', 'gpt-6-luna'],
+  bulk: ['gemini-3.5-flash-lite', 'gpt-6-luna', 'qwen/qwen3.8-flash', 'deepseek/deepseek-flash'],
   reviewer: ['gemini-4-neon-xhigh', 'claude-opus-5-5', 'gpt-6.2-astra', 'deepseek/deepseek-v4-pro']
 }));
 

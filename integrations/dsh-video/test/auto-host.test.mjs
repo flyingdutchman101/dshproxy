@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createAutoHost} from '../lib/auto-host.js'
 import {createAutoPicker} from '../lib/auto-picker.js'
 
-const ids=['claude-haiku-5-5','gemini-3.8-flash-high','qwen/qwen3.8-flash']
+const ids=['claude-haiku-5-5','gemini-3.5-flash-lite','qwen/qwen3.8-flash']
 const rejection={kind:'unavailable',phase:'not-started',output:false,scope:'domain'}
 const events = text => (async function*(){yield {type:'block-start',index:0,blockType:'text'};yield {type:'text-delta',index:0,text};yield {type:'block-end',index:0,block:{type:'text',text}};yield {type:'finish',reason:{kind:'stop'}}})()
 function fixture() {

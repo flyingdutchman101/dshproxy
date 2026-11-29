@@ -15,19 +15,28 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 // Fable, and a model on the ChatGPT subscription: Fable has its own weekly
 // limit, so a lane whose only Claude rung is Fable stops when that limit is
 // used up although the account still serves Opus, Sonnet and Haiku.
+//
+// Organized by role (docs/work/0024-model-lanes/research.md, 29 Nov): main and
+// builder on the high-quota strong tier (6.2 Sol, Opus/Sonnet, Neon/Hydrogen),
+// architect on the scarce top tier (Fable, 6.2 Astra, Carbon), scout and auto
+// on the bulk tier (Luna, Haiku, Hydrogen, Flash Lite). The first rungs rotate
+// ChatGPT, Claude and Google, so one account running out never stops a lane;
+// paid API models come last. Gemini 4 Argon and 3.8 Flash left Antigravity on
+// 30 Nov; GPT 6 Astra and 6.1 Terra are replaced by 6.2 Astra.
 const DEFAULT_LANES = {
-  main: ["gpt-6-astra", "claude-fable-5-2", "claude-opus-5-5", "gemini-4-carbon-high", "deepseek/deepseek-v4-pro"],
-  scout: ["claude-haiku-5-5", "gemini-3.8-flash-high", "gpt-6-luna", "deepseek/deepseek-flash", "qwen/qwen3.8-flash"],
-  builder: ["gpt-6-astra", "claude-sonnet-5-5", "deepseek/deepseek-v4-pro", "gemini-4-argon-high"],
-  architect: ["claude-fable-5-2", "gpt-6.1-terra", "claude-opus-5-5", "deepseek/deepseek-v4-pro", "gemini-4-argon-high"],
-  reviewer: ["gemini-4-carbon-high", "deepseek/deepseek-v4-pro", "claude-opus-5-5"],
+  main: ["gpt-6.2-sol", "claude-opus-5-5", "gemini-4-neon-xhigh", "ag-c55o-high", "deepseek/deepseek-v4-pro"],
+  scout: ["gpt-6-luna", "claude-haiku-5-5", "gemini-3.5-flash-lite", "gemini-4-hydrogen-xhigh", "deepseek/deepseek-flash", "qwen/qwen3.8-flash"],
+  builder: ["gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-hydrogen-xhigh", "gpt-6.1-sol", "deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"],
+  architect: ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-carbon-high", "claude-opus-5-5", "deepseek/deepseek-v4-pro"],
+  reviewer: ["gemini-4-carbon-high", "claude-opus-5-5", "gemini-4-neon-xhigh", "ag-c55o-high", "deepseek/deepseek-v4-pro"],
   // A Google-only ladder: one Gemini model being throttled no longer fails the
   // turn, the gateway cools it and answers from the next one.
-  google: ["gemini-3.8-flash-high", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.8-flash-tiered"],
-  // For swarms: the gateway starts each new conversation on the least busy of
-  // the subscription rungs (no per-request bill), so parallel workers share
-  // three accounts instead of queueing on one model. The API rungs stay last.
-  auto: ["claude-sonnet-5-5", "gpt-6-luna", "gemini-4-argon-high", "gemini-3.8-flash-high", "claude-haiku-5-5", "kimi-k3", "deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"]
+  google: ["gemini-4-neon-xhigh", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.5-flash-lite"],
+  // For swarms: the gateway starts each new conversation on the least busy
+  // account among the subscription rungs (no per-request bill), so parallel
+  // workers share three accounts instead of queueing on one model. The cheap,
+  // high-quota model of each account comes first; API rungs stay last.
+  auto: ["gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen-xhigh", "claude-sonnet-5-5", "gpt-6.2-sol", "gemini-3.5-flash-lite", "deepseek/deepseek-flash", "qwen/qwen3.8-flash"]
 };
 
 const DEFAULTS = {

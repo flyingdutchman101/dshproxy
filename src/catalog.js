@@ -36,6 +36,10 @@ const SUBSCRIPTION_MODELS = [
   subscription("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"] }),
   subscription("gemini-4-argon-high", "Gemini 4 Argon (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"] }),
   subscription("gemini-4-carbon-high", "Gemini 4 Carbon (High)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high"] }),
+  // Antigravity's default model since 18 Nov. Antigravity serves it with "up to
+  // 512K tokens" of context (antigravity.google/docs/models, read 29 Nov), so
+  // 460k leaves the same headroom as the other Gemini models.
+  subscription("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)", "antigravity", "compat", { contextWindow: 460000, maxTokens: 65536, efforts: ["high", "xhigh"] }),
   subscription("gemini-4-hydrogen-xhigh", "Gemini 4 Hydrogen (XHigh)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["high", "xhigh"] }),
   subscription("gemini-3.8-flash-tiered", "Gemini 3.8 Flash (Tiered)", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65536, efforts: ["low", "medium", "high"] }),
   subscription("gemini-3.1-flash-lite", "Gemini 3.1 Flash Lite", "antigravity", "compat", { contextWindow: 900000, maxTokens: 65535, efforts: ["minimal", "low", "medium", "high"] }),
