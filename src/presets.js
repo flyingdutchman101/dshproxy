@@ -87,4 +87,12 @@ function upgrade(lanes) {
   return lanes;
 }
 
-module.exports = { PRESETS, names, get, describe, upgrade };
+// The other direction, for writing: an unedited preset is stored the way
+// earlier versions stored it, so going back to one still reads that preset.
+// Loading adds the lanes again (upgrade above).
+function forStorage(lanes) {
+  if (describe(lanes).name === "custom") return lanes;
+  return Object.fromEntries(Object.entries(lanes).filter(([lane]) => !ADDED_LANES.includes(lane)));
+}
+
+module.exports = { PRESETS, names, get, describe, upgrade, forStorage };

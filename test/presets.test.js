@@ -56,6 +56,17 @@ test("saved ladders that are an older preset gain the auto lane on load; edited 
   const edited = { ...without(DEFAULT_LANES), main: ["claude-opus-5-5", "gpt-6-astra"] };
   write(edited);
   assert.deepEqual(settings.load(home).lanes, edited, "an edited folder is not changed");
+
+  // Saving an unedited preset writes it the way earlier versions did, so they
+  // still read that preset; this version reads it back with the auto lane.
+  const stored = () => JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8")).lanes;
+  const kept = settings.save({ lanes: presets.get("cheap").lanes }, home);
+  assert.deepEqual(kept.lanes, presets.get("cheap").lanes, "save returns the lanes in use");
+  assert.deepEqual(stored(), without(presets.get("cheap").lanes));
+  assert.deepEqual(settings.load(home).lanes, presets.get("cheap").lanes);
+  const custom = { ...presets.get("cheap").lanes, auto: ["claude-haiku-5-5", "deepseek/deepseek-flash"] };
+  settings.save({ lanes: custom }, home);
+  assert.deepEqual(stored(), custom, "an edited auto lane is written as it is");
 });
 
 test("an unknown preset is refused and the names are given", () => {

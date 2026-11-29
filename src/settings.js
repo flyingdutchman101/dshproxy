@@ -182,7 +182,8 @@ function save(settings, home = homeDir()) {
   const file = paths(home).settings;
   const temporary = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(home, { recursive: true });
-  fs.writeFileSync(temporary, `${JSON.stringify(clean, null, 2)}\n`);
+  const stored = { ...clean, lanes: require("./presets").forStorage(clean.lanes) };
+  fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`);
   fs.renameSync(temporary, file);
   return clean;
 }

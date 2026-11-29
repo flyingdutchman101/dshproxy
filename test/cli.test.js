@@ -102,7 +102,10 @@ test("routing presets can be listed and used from the command line", (t) => {
   const use = run(home, ["preset", "use", "cheap"]);
   assert.equal(use.status, 0, use.stderr);
   const saved = JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8"));
-  assert.deepEqual(saved.lanes, require("../src/presets").get("cheap").lanes);
+  // Stored as earlier versions store the preset (no auto lane), read back whole.
+  const { auto, ...older } = require("../src/presets").get("cheap").lanes;
+  assert.deepEqual(saved.lanes, older);
+  assert.deepEqual(require("../src/settings").load(home).lanes, { ...older, auto });
 
   const status = JSON.parse(run(home, ["status", "--json"]).stdout);
   assert.deepEqual(status.routing.active, { name: "cheap", label: "Cheap production" });
