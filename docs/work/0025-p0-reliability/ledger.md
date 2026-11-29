@@ -1,0 +1,59 @@
+# Ledger: P0 reliability and paid-call safety fixes
+
+| Gate | Status | Evidence |
+|---|---|---|
+| Spec written (user asked for plan, then execution: no approval gate) | done | [spec.md](spec.md) |
+| S1 verify | done | lead reran: 11 new tests red on base sources; focus + profile suites 189 pass, 0 fail; [reports/S1.md](reports/S1.md) |
+| S2 verify | done | lead reran: 12 new tests red on base sources, focus 165/165 green, `check.js` 211 files OK; [reports/S2.md](reports/S2.md) |
+| S3 verify | done | lead reran: 15 new tests red on base sources; 312 pass, 0 fail on the fix; `check.js` OK; diff read line by line; [reports/S3.md](reports/S3.md) |
+| S4 verify | open |  |
+| S5 verify (local: tests skipped off Windows) | done locally, **Windows unobserved** | lead reran: lane-name test red on base sources, green after; 69 pass, 0 fail, 6 Windows-only skipped; KitChecks 49/49 and app build by the implementer; [reports/S5.md](reports/S5.md) lists what Windows CI must show |
+| Integration: check.js, node --test, KitChecks | open |  |
+| Independent review (branch) | open |  |
+| Independent review (S3, money) | done (self-review) | fresh-context **self-review** (same model family; the reviewer lane tool has no route in this session): no blocker, no major, 3 minor; F1 and F2 sent to a fix implementer ([briefs/S3-fix1.md](briefs/S3-fix1.md)); fix accepted: 7 new tests red on `59dabe7`, 45/45 green, 30 loops without a flake ([reports/S3-fix1.md](reports/S3-fix1.md)) |
+| Push approval, then CI on Windows and macOS | open |  |
+
+Next step: collect S3 (subagent), S4 and S5 (teammates `p0-s4-backend`, `p0-s5-desktop`); then integrate.
+
+## Slices
+
+`<slice> | <status> | verify | files | fix rounds | commit`
+
+- S1 | accepted with concerns ruled | 189 pass, 0 fail; red 11 on base | 4 | 0 | `a7e2d2a` on `p0/s1-daemon`
+- S3 | accepted with concerns ruled | 312 pass, 0 fail; red 15 on base | 15 | 1 | `59dabe7` + fix on `p0/s3-paid`
+  - A3.1, A3.2c: not defects (rulings below). A3.2b: only the post-spend availability check changed; cancel still kills and cleans.
+  - A3.7 on base did not crash: it silently dropped every video entry.
+  - The brief's verify command needs globs (`integrations/dsh-video/test/*.mjs …`); a folder argument runs nothing on Node 24.
+- S5 | accepted, Windows half unobserved | 69 pass, 0 fail, 6 skipped | 7 | 0 | see `p0/s5-windows`
+  - A5.2 not a defect: .NET Framework skips every proxy for a loopback address; a characterization test must pass on Windows.
+  - A5.1, A5.3 and the WinForms half of A5.4: no C# compiled here. First Windows CI run decides; a PowerShell parse error there is a test-script fault, not a result.
+- S2 | accepted with concerns ruled | focus 165 pass, 0 fail; red 12 on base | 6 | 0 | `120eff1` on `p0/s2-gateway`
+  - A2.1 only failover and forced retry leaked (fixed with `destroy()`); disconnect and in-flight count were already right (characterization tests).
+  - A2.4: no throw on Node 24; guard is `res.destroyed` only.
+  - Trade-off accepted: moving off a 429/503 rung closes one loopback connection instead of draining it.
+  - Open note: the existing `test/gateway.test.js` writes `dshproxy-last-failed.json` into the real temporary folder (on base too).
+
+## Rulings
+
+- Ruling: "p0-4" is read as P0 items 1–4 (the whole tier) — because the roadmap's own next step names "P0 (items 1–4)" — cost if wrong: items 1–3 were fixed although only item 4 was wanted.
+- Ruling: base is `main` (`8692246`), not `win` — because the model-retirement work on `win` is unmerged and waits on the user's Windows test — cost if wrong: one rebase.
+- Ruling: every audit item is a claim until a test is red (spec R1) — because the audit ran nothing — cost if wrong: time spent reproducing.
+- Ruling: implementers do not commit; the lead commits after checking the diff — because an accepted revision must be one the lead has run.
+
+- Ruling: A3.1 (bridge kills the child on timeout after a paid send) is not a defect — because `submit.test.mjs` pins it, the outcome is already "unknown", and the inner deadlines (90 s, 15 s) are shorter than the bridge's — cost if wrong: a child that answers after 100–110 s is stopped, its result was already discarded.
+- Ruling: A3.2 (b) abort keeps killing the voice child and cleaning its output — because 0019's ledger records it as a deliberate review fix — only the post-spend availability check is examined.
+- Ruling: A3.2 (c) is not a defect — because both digests are over the already-normalised text and an existing test requires that added whitespace cannot spend.
+- Ruling: S3 may edit `integrations/dsh-video/lib/foreplay.js` for A3.6 only — because the "credits may have been consumed" wording is produced there.
+
+- Ruling: A2.2 is closed when `server.js` decodes the body once; the per-attempt decode in `src/gateway/request.js` (`prepareBody`) stays — because it rewrites the body for each rung and the file is outside S2 — cost if wrong: one extra string conversion per attempt on large bodies, left for the P1 work.
+
+- Ruling: S1-C1 accepted — an automatic gateway sync now repairs the default model exactly as `dsh apply` does, which also sets a picked video entry back to a lane — because README says the gateway "does the same" and decision 0008 treats the video default as a leftover — cost if wrong: a default reset the user did not expect; the independent reviewer is asked to weigh it.
+- Ruling: S1-C2 becomes criterion A5.4 (both lane editors: 31 characters) — because the gateway now refuses a 32-character name the editors still allow.
+- Ruling: S1-C3 (an old preset rebuilt by hand reads as today's preset at the next sync) left alone — by design of `presets.upgrade`.
+
+- Ruling: S3 review minor 3 (a link of exactly 8,192 characters can grow by one in `new URL()` and be dropped at the next hop) left alone — because the same boundary existed at 2,048 and the files are `transport.js` and `child.js`, outside P0 — cost if wrong: one paid clip whose link is exactly at the limit reads "link could not be verified".
+- Ruling: the 150-second kill in `voice.js` stays — because it only reaches a child past its own 120-second request deadline, whose result is already lost.
+
+## State before this work (29 Nov, 21:28)
+
+The installed checkout `/Users/monkey/Projects/dshproxy` was moved to `main` `8692246` (v0.1.1) and the app restarted; its gateway reports the `auto` lane. Previous app, `node_modules` and `settings.json` are in `.git/dshproxy-manual-backup-20261129-212828`; the earlier local work is on the local branch `local-backup-2026-11-29` (`eddd1f3`).

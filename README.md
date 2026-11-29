@@ -236,6 +236,7 @@ Everything is under `~/.dshproxy` (override with `DSHPROXY_HOME`):
 | `master.key` | The key that encrypts the API keys, wrapped by Windows DPAPI for your account, or on macOS with a key kept in your login Keychain |
 | `auth/` | Subscription credentials written by CLIProxyAPI |
 | `backend-config.yaml` | The CLIProxyAPI configuration, rewritten on every start. **It holds your API keys in plain text**, because CLIProxyAPI reads them from there. |
+| `login-config.yaml` | Exists only while `dshproxy login` runs: the configuration given to CLIProxyAPI's sign-in. It holds no API key and is deleted when the sign-in ends. |
 | `bin/<version>/` | The installed CLIProxyAPI release |
 | `dshproxy.log` | The gateway log |
 
