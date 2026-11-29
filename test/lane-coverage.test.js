@@ -24,7 +24,7 @@ test("every preset's auto lane spreads over three subscription accounts before a
     const firstBilled = ladder.findIndex((id) => !account.has(id));
     const free = firstBilled === -1 ? ladder : ladder.slice(0, firstBilled);
     assert.ok(ladder.slice(free.length).every((id) => !account.has(id)), `${name}/auto puts a subscription rung after a billed one`);
-    assert.ok(new Set(free.map((id) => account.get(id))).size >= 2 + (name !== "cheap"), `${name}/auto spans too few accounts`);
+    assert.ok(new Set(free.map((id) => account.get(id))).size >= 3, `${name}/auto spans too few accounts`);
     assert.ok(free.length < ladder.length, `${name}/auto has no billed backup`);
   }
 });

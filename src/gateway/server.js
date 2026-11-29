@@ -139,24 +139,38 @@ const QUOTA_RECHECK_MS = 60 * 60 * 1000;
 // first, so parallel workers (a swarm) do not all queue on one model. Rungs it
 // is false for keep their place in the ladder, so billed backups stay last.
 function createGateway({ upstream, resolve, describe = () => ({}), failover, sessions = null, log = () => {}, status = () => ({}), control = null, supportsImages = null, accountOf = () => null, retryDelays = [2000, 5000, 12000, 20000], quotaReset = null, quotaLookupMs = 4000, maxBodyBytes = MAX_BODY_BYTES, spreads = () => false }) {
-  // Requests each model is answering right now.
+  // Requests each model, and each account, is answering right now. Models of
+  // one account share its rate limit, so the account counts first.
   const busy = new Map();
+  const bump = (key, by) => {
+    const left = (busy.get(key) || 0) + by;
+    if (left > 0) busy.set(key, left);
+    else busy.delete(key);
+  };
+  const accountKey = (model) => {
+    const account = accountOf(model);
+    return account ? `account:${account}` : null;
+  };
   const hold = (model) => {
-    busy.set(model, (busy.get(model) || 0) + 1);
+    const keys = [`model:${model}`, accountKey(model)].filter(Boolean);
+    for (const key of keys) bump(key, 1);
     let held = true;
     return () => {
       if (!held) return;
       held = false;
-      const left = busy.get(model) - 1;
-      if (left > 0) busy.set(model, left);
-      else busy.delete(model);
+      for (const key of keys) bump(key, -1);
     };
   };
+  const load = (model) => [busy.get(accountKey(model)) || 0, busy.get(`model:${model}`) || 0];
   const spread = (lane, rungs) => {
     const shared = rungs.filter((model) => spreads(lane, model));
     if (shared.length < 2) return rungs;
     // A stable sort: equally busy rungs keep the ladder's order.
-    const sorted = [...shared].sort((a, b) => (busy.get(a) || 0) - (busy.get(b) || 0));
+    const sorted = [...shared].sort((a, b) => {
+      const [accountA, modelA] = load(a);
+      const [accountB, modelB] = load(b);
+      return accountA - accountB || modelA - modelB;
+    });
     let next = 0;
     return rungs.map((model) => (spreads(lane, model) ? sorted[next++] : model));
   };
@@ -328,6 +342,9 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
 
     // A model counts as busy from its attempt until the client's response
     // closes, or until the request moves on to another rung.
+    // A client that left before the first attempt has nothing to answer, and
+    // its 'close' has already fired, so nothing would release a hold.
+    if (res.destroyed) return;
     let release = null;
     res.once("close", () => release?.());
     for (let index = 0; index < rungs.length; index += 1) {

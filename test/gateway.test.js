@@ -64,6 +64,7 @@ const LANES = { main: ["gpt-6-astra", "claude-fable-5-2", "gemini-4-carbon-high"
 const EFFORTS = { "gemini-4-carbon-high": ["high"] };
 
 async function startGateway(t, backendPort, { lanes = LANES, now, supportsImages = null, resolve = null, accountOf = null, retryDelays = [], quotaReset = null, quotaLookupMs = undefined, spreads = undefined } = {}) {
+  // `spreads(lane, model)`: which rungs share a lane's load (see createGateway).
   const logs = [];
   const failover = createFailover(now ? { now } : {});
   const gateway = createGateway({
@@ -125,22 +126,39 @@ test("the next request goes straight to the rung that is still serving", async (
 
 // A swarm sends many new sessions at once. On a spreading lane each one starts
 // on the least busy rung that has no per-request bill; billed rungs stay last.
-test("a spreading lane gives concurrent new sessions the least busy free rung and keeps billed rungs last", async (t) => {
-  const backend = await startBackend(t, (model, request) => (JSON.parse(request.raw).messages[0].content === "slow" ? { hang: true } : { status: 200, body: { served: model } }));
-  const lanes = { auto: ["sub-a", "sub-b", "api-x"], main: ["sub-a", "sub-b", "api-x"] };
+test("a spreading lane starts new sessions on the least busy account, keeps billed rungs last and pinned sessions in place", async (t) => {
+  const backend = await startBackend(t, (model, request) => (JSON.parse(request.raw).messages[0].content.startsWith("slow") ? { hang: true } : { status: 200, body: { served: model } }));
+  const lanes = { auto: ["sub-a", "sub-b", "sub-c", "api-x"], main: ["sub-a", "sub-b", "sub-c", "api-x"] };
   const spreads = (lane, model) => lane === "auto" && model.startsWith("sub-");
-  const { url } = await startGateway(t, backend.port, { lanes, spreads });
+  const accountOf = (model) => ({ "sub-a": "claude", "sub-b": "claude", "sub-c": "codex" })[model] || null;
+  const { url } = await startGateway(t, backend.port, { lanes, spreads, accountOf });
   const ask = (lane, first, signal) => post(url, { model: `lane-${lane}`, messages: [{ role: "user", content: first }] }, {}, signal);
+  const served = async (lane, first) => (await (await ask(lane, first)).json()).served;
   const held = new AbortController();
-  const slow = ask("auto", "slow", held.signal).catch(() => null);
-  while (backend.seen.length < 1) await pause(5);
-  assert.equal(backend.seen[0].model, "sub-a");
-  assert.deepEqual(await (await ask("auto", "two")).json(), { served: "sub-b" });
-  assert.deepEqual(await (await ask("auto", "three")).json(), { served: "sub-b" }, "the free idle rung again, not the billed one");
-  assert.deepEqual(await (await ask("main", "plain")).json(), { served: "sub-a" }, "other lanes keep ladder order");
-  held.abort(); await slow;
-  await pause(100); // the gateway sees the client's disconnect
-  assert.deepEqual(await (await ask("auto", "after")).json(), { served: "sub-a" }, "a closed request no longer counts as busy");
+  const hang = async (first) => {
+    const before = backend.seen.length;
+    const pending = ask("auto", first, held.signal).catch(() => null);
+    while (backend.seen.length === before) await pause(5);
+    return { pending, model: backend.seen.at(-1).model };
+  };
+  const one = await hang("slow-1");
+  assert.equal(one.model, "sub-a");
+  assert.equal(await served("auto", "two"), "sub-c", "another account, not sub-b on the busy claude account");
+  const three = await hang("slow-3");
+  assert.equal(three.model, "sub-c");
+  // Every subscription account is busy now; the idle billed rung must still wait.
+  assert.equal(await served("auto", "four"), "sub-b", "the least busy subscription rung, never the billed one");
+  assert.equal(await served("auto", "two"), "sub-c", "a pinned conversation stays on its rung even when it is busier");
+  assert.equal(await served("main", "plain"), "sub-a", "other lanes keep ladder order");
+  held.abort();
+  await Promise.all([one.pending, three.pending]);
+  // The gateway sees each disconnect shortly after; poll its behaviour.
+  let after;
+  for (let tries = 0; tries < 100 && after !== "sub-a"; tries += 1) {
+    after = await served("auto", `after-${tries}`);
+    if (after !== "sub-a") await pause(20);
+  }
+  assert.equal(after, "sub-a", "closed requests no longer count as busy");
   assert.ok(!backend.seen.some((request) => request.model === "api-x"));
 });
 
