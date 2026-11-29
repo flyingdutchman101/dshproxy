@@ -1,0 +1,21 @@
+DSHProxy for Windows — release candidate
+
+1. Install Node.js 22 or 24 LTS (including npm) and extract the entire ZIP
+   to a writable folder. Do not run individual files inside the ZIP viewer.
+2. In the DSHProxy folder, double-click Build-Windows.cmd. It installs the
+   lockfile dependencies without package scripts. The first install needs
+   network access unless npm already has the dependencies cached.
+3. In a source kit the launcher builds the desktop app with the Windows .NET
+   Framework compiler. In a compiled CI kit it keeps the supplied executable.
+   No administrator rights or app startup are required for the build itself.
+4. Once the launcher reports Ready, open DSHProxy.exe in the same folder.
+   Keep bin, src, integrations and the other files alongside the executable.
+   For just the command line, run: node bin\dshproxy.js --help
+
+These ZIP builds are unsigned. Verify the ZIP SHA-256 against the value from
+its trusted release channel before extraction. Use a fresh trusted kit to
+update: the Git-based checkout updater does not apply to an extracted ZIP.
+
+Auto is not enabled by installing or building this kit. It does not configure
+an account, authorize spend or activate subscription backups. Manual routes
+remain available. See integrations\dsh-video\README.md for the host contract.

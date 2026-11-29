@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./index.js",
+    "./auto-native": "./lib/auto-native-connection.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },

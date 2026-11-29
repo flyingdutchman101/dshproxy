@@ -6,6 +6,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerAntigravity } from './lib/antigravity-picker.js'
+import { createAutoPicker } from './lib/auto-picker.js'
+import { createAutoHost } from './lib/auto-host.js'
 import { registerSetup } from './lib/antigravity-setup.js'
 import { createBridge } from './lib/bridge.js'
 import { resolveSettings } from './lib/config.js'
@@ -56,6 +58,20 @@ export function apply(ctx, config) {
   const settings = resolveSettings(config, facts)
   // Cordis mounts/unmounts this part with the optional model registry. A tools-
   // only host need not load an LLM service just to keep using its video tools.
+  // No profile default or fallback transport: only a native host with the
+  // session authority contract can expose this opt-in adapter.
+  if (config?.autoEnabled === true) ctx.inject?.(['llm', 'dshproxyAutoNative'], scoped => {
+    scoped.effect(() => {
+      const native = scoped.dshproxyAutoNative
+      if (!['lookupCurrentTurn','snapshot','openExact'].every(key => typeof native?.[key] === 'function')) return
+      const lifecycle = new AbortController()
+      const adapter = createAutoPicker({enabled:true, host:createAutoHost(native), lifecycle:lifecycle.signal})
+      try {
+        const unregister = scoped.llm.registerAdapter(['dshproxy-auto'], adapter)
+        return () => { lifecycle.abort(); unregister() }
+      } catch (error) { lifecycle.abort(); throw error }
+    })
+  })
   ctx.inject?.(['commands'], scoped => {
     scoped.effect(() => registerSetup(scoped, settings.root, foreplayHome(settings, facts)))
   })

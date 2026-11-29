@@ -9,7 +9,7 @@ $app = $PSScriptRoot
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { throw "The .NET Framework 4 compiler was not found at $csc." }
 
-# The app icon (16-256 px). Personal use only: see app\icon\NOTICE.md.
+# The tracked, redistributable app icon (16-256 px); see app\icon\NOTICE.md.
 $icon = Join-Path $app 'icon\DSHProxy.ico'
 if (-not (Test-Path $icon)) { throw "The app icon was not found at $icon." }
 

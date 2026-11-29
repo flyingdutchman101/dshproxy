@@ -2,6 +2,16 @@
 
 This bundle offers DSHProxy video models as tools, not chat models. Separately, the **Antigravity CLI (DSHProxy)** chat provider contributes enabled account models to the native DSH model picker.
 
+## Auto chat routing (optional host integration)
+
+`autoEnabled: true` opts this bundle into the **Auto** picker. It does not change the default model, enable a billing route, or install the native `dshproxyAutoNative` service. If that trusted host service is absent, no Auto model is registered. Setting the flag alone is not a setup procedure for the current desktop app.
+
+The native service must identify the committed turn, provide a current snapshot of session-authorized concrete routes and spending limits, and open exactly the authorized model on the authorized account. Never implement it by passing request headers, using the profile-wide model list as permission, or forwarding Auto to a manual lane with hidden fallback. Offline integration tests use synthetic turns and providers; they do not verify a real account.
+
+The explicit `./auto-native` package export builds an isolated service for a single text-only first step. It checks the installed LLM request brand, active root agent, committed session messages and turn boundary, preserves the system instruction, and rejects tools, prior conversation and attachments rather than discarding them. A deployment must supply the installed `isAgentLoopRequest` and `agents`, a resolved `projection.stateOf` handle and a native question owner. Create `authority = createAutoNativeAuthority(ctx)` once in trusted host scope and pass it to `createAutoNativeConnection`. This interactive owner uses the native question service only for a verified turn under an `ask` policy, never while listing models. The offer identifies each route, billing type and the shared attempt cap (not a price ceiling); skipping or declining opens nothing. Dispose the owner on host shutdown, not on picker remount. The interactive authority takes precedence over separately supplied grant/debit callbacks. No binding, approval, or live host registration is provisioned automatically.
+
+The only direct transport implemented here is a metered OpenAI project binding with a fixed HTTPS endpoint, organization/project headers and an independently verified credential digest. It trusts the host process and network dispatcher. It is not a subscription route: no credentials, provider model availability, multi-provider fallback, or live costs were verified. Unknown request outcomes stop, never retry. No provider binding or budget is supplied by default.
+
 ## Antigravity CLI chat models
 
 In the DSH chat composer, type **`/antigravity-setup`** (listed as **Set up Antigravity CLI**) and submit it with no arguments. It is a human command, not a chat model or an agent tool. Merely opening DSH, browsing commands, or listing models does not install anything or re-enable a disabled account.

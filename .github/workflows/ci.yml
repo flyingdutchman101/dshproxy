@@ -98,6 +98,38 @@ jobs:
           echo "pass $pass, fail $fail"
           test "$fail" -eq 0 && test "$pass" -ge 914
 
+      - name: Package and smoke-test the compiled Windows kit
+        if: matrix.node == '24.x'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/package-windows.py --ci-exe DSHProxy.exe
+          if ($LASTEXITCODE) { throw 'Windows packaging failed' }
+          $zip = (Resolve-Path dist/DSHProxy-Windows.zip).Path
+          $smoke = Join-Path $env:RUNNER_TEMP 'DSHProxy Windows smoke'
+          Expand-Archive -LiteralPath $zip -DestinationPath $smoke
+          Push-Location (Join-Path $smoke 'DSHProxy')
+          try {
+            if (-not (Test-Path ./DSHProxy.exe -PathType Leaf)) { throw 'Missing compiled desktop app' }
+            npm ci --ignore-scripts --offline --no-audit --no-fund
+            if ($LASTEXITCODE) { throw 'Packaged dependencies failed' }
+            node bin/dshproxy.js --help
+            if ($LASTEXITCODE) { throw 'Packaged CLI failed' }
+            node --input-type=module -e "import('./integrations/dsh-video/lib/auto-native-connection.js').then(m=>{if(m.createAutoNativeConnection()!==undefined)throw Error('Auto unexpectedly enabled')})"
+            if ($LASTEXITCODE) { throw 'Packaged native import failed' }
+          } finally { Pop-Location }
+          (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant() + '  DSHProxy-Windows.zip' | Set-Content -Encoding ascii dist/DSHProxy-Windows.zip.sha256
+      - name: Retain Windows kit for release review (not a deployment)
+        if: matrix.node == '24.x'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: DSHProxy-Windows-${{ github.sha }}
+          path: |
+            dist/DSHProxy-Windows.zip
+            dist/DSHProxy-Windows.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   test-macos:
     runs-on: ${{ matrix.os }}
     strategy:
