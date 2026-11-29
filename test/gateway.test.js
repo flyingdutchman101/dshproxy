@@ -662,3 +662,46 @@ test("a request whose output budget is exhausted is named as such in the log", a
   await post(url, { model: "lane-main", max_tokens: 64000, messages: [{ role: "user", content: "hello" }] });
   assert.equal(logs.filter((line) => /output budget is exhausted/.test(line)).length, 1);
 });
+
+// ---- The one-line trace of a model request ----
+
+const MEGABYTE = 1024 * 1024;
+const dataImage = (payload, type = "image/png") => ({ type: "image_url", image_url: { url: `data:${type};base64,${payload}` } });
+const traces = (logs) => logs.filter((line) => /: HTTP \d+ in \d+ms/.test(line));
+
+test("the request trace counts only the base64 payload of data URLs as image data", async (t) => {
+  const backend = await startBackend(t, (model) => ({ status: 200, body: { served: model } }));
+  const { url, logs } = await startGateway(t, backend.port);
+  const ask = async (content) => (await post(url, { model: "lane-main", messages: [{ role: "user", content }] })).arrayBuffer();
+
+  // One megabyte of image, then three megabytes of ordinary text.
+  await ask([dataImage("A".repeat(MEGABYTE)), { type: "text", text: "x".repeat(3 * MEGABYTE) }]);
+  // Two images with text between them, and text that only mentions the marker.
+  await ask([dataImage("A".repeat(MEGABYTE)), { type: "text", text: `the marker ;base64, alone is text ${"y".repeat(2 * MEGABYTE)}` }, dataImage("B".repeat(MEGABYTE / 2), "image/jpeg")]);
+  // No image at all.
+  await ask([{ type: "text", text: "z".repeat(2 * MEGABYTE) }]);
+
+  const seen = traces(logs).map((line) => / (images=\d+ imageMB=[\d.]+) /.exec(line)[1]);
+  assert.deepEqual(seen, ["images=1 imageMB=1.0", "images=2 imageMB=1.5", "images=0 imageMB=0.0"]);
+});
+
+test("a model request's body is turned into text once before any attempt is made", async (t) => {
+  const backend = await startBackend(t, () => ({ status: 200 }));
+  const { url, logs } = await startGateway(t, backend.port);
+  // A lane with no rung: the request is read, traced and refused, and no
+  // attempt (which prepares its own copy of the body) is made.
+  const body = JSON.stringify({ model: "lane-empty", messages: [{ role: "user", content: [dataImage("A".repeat(300001))] }] });
+  // No other buffer in this process is exactly as long as this request.
+  let conversions = 0;
+  const toString = Buffer.prototype.toString;
+  t.mock.method(Buffer.prototype, "toString", function (...args) {
+    if (this.length === body.length) conversions += 1;
+    return toString.apply(this, args);
+  });
+  const response = await post(url, body);
+  assert.equal(response.status, 503);
+  await response.arrayBuffer();
+  assert.equal(backend.seen.length, 0);
+  assert.ok(logs.some((line) => /no rung is available/.test(line)));
+  assert.equal(conversions, 1);
+});

@@ -55,6 +55,9 @@ function readBody(req) {
 }
 
 function send(res, status, value) {
+  // A caller can hang up before its answer is ready: a stop call may wait
+  // minutes for an idle moment. There is then nobody to write to.
+  if (res.destroyed) return;
   const text = JSON.stringify(value);
   res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text), "cache-control": "no-store" });
   res.end(text);

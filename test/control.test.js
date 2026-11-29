@@ -86,6 +86,39 @@ test("an unknown call and a body that is not JSON are refused", async (t) => {
   assert.equal(bad.status, 400);
 });
 
+// A caller of `POST stop` may hang up while the gateway waits for an idle
+// moment. Its answer, or the error of its call, then has nowhere to go.
+for (const [name, settle] of [["answer", (call) => call.resolve({ stopped: false, inFlight: 1 })], ["error", (call) => call.reject(new Error("the wait failed"))]]) {
+  test(`the ${name} for a caller that has gone is not written, and nothing throws`, async (t) => {
+    const waiting = [];
+    const control = createControl({ token: TOKEN, routes: { "POST stop": () => new Promise((resolve, reject) => waiting.push({ resolve, reject })) } });
+    const calls = [];
+    const server = http.createServer((req, res) => {
+      res.on("error", () => {});
+      calls.push({ res, outcome: control(req, res).then((handled) => `handled: ${handled}`, (error) => `threw: ${error.message}`) });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const caller = http.request({ host: "127.0.0.1", port: server.address().port, method: "POST", path: "/dshproxy/control/stop", headers: { "x-dshproxy-token": TOKEN }, agent: false });
+    caller.on("error", () => {});
+    caller.end();
+    while (!waiting.length) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const { res, outcome } = calls[0];
+    const closed = new Promise((resolve) => res.once("close", resolve));
+    caller.destroy();
+    await closed;
+    assert.equal(res.destroyed, true);
+    settle(waiting[0]);
+    assert.equal(await outcome, "handled: true");
+    assert.equal(res.headersSent, false, "no headers are written to a response that is gone");
+    assert.equal(res.writableEnded, false, "no answer is written to a response that is gone");
+  });
+}
+
 test("requests outside the control path are left to the gateway", async (t) => {
   const base = await start(t, {});
   const response = await fetch(base.replace("/dshproxy/control/", "/v1/models"));

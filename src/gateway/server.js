@@ -1,4 +1,5 @@
 const { carriesImage } = require("./content");
+const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const os = require("os");
@@ -82,16 +83,17 @@ function decodedText(buffer, encoding) {
 // took the request.
 // A compact description of a model request: enough to tell a normal turn from a
 // pathological one (huge images, absurd token budgets, unexpected shape).
-function describeRequest(parsed, raw) {
-  const text = raw.toString("utf8");
+// `text` is the body as text: the caller has it already, and a body can be
+// hundreds of megabytes, so it is not decoded again here.
+function describeRequest(parsed, raw, text) {
   let images = 0;
   let imageBytes = 0;
-  for (const match of text.matchAll(/data:[^;,]{1,40};base64,/g)) {
+  // Only the payload of a data URL is image data. Whatever follows it in the
+  // request (the rest of the conversation) is not.
+  for (const match of text.matchAll(/data:[^;,]{1,40};base64,([A-Za-z0-9+/=]*)/g)) {
     images += 1;
-    imageBytes += 1;
+    imageBytes += match[1].length;
   }
-  const base64 = text.split(";base64,").slice(1);
-  imageBytes = base64.reduce((sum, part) => sum + part.length, 0);
   const messages = Array.isArray(parsed?.messages) ? parsed.messages.length : 0;
   const tools = Array.isArray(parsed?.tools) ? parsed.tools.length : 0;
   const system = typeof parsed?.system === "string" ? parsed.system.length : 0;
@@ -266,12 +268,17 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     };
 
     let parsed = null;
+    // One line per model request, so a failing turn can be traced without
+    // guessing: what arrived, how big it was, and what came back.
+    let trace = "";
     if (req.method === "POST" && raw.length) {
+      const text = raw.toString("utf8");
       try {
-        parsed = JSON.parse(raw.toString("utf8"));
+        parsed = JSON.parse(text);
       } catch {
         parsed = null;
       }
+      if (typeof parsed?.model === "string") trace = describeRequest(parsed, raw, text);
     }
 
     // Not a model request: forward as-is.
@@ -286,9 +293,6 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
 
     const route = resolve(parsed.model);
     const label = route.lane ? `lane ${route.lane}` : parsed.model;
-    // One line per model request, so a failing turn can be traced without
-    // guessing: what arrived, how big it was, and what came back.
-    const trace = describeRequest(parsed, raw);
     const startedAt = Date.now();
     const retries = [...retryDelays];
     const report = (code, model) => {
@@ -301,10 +305,18 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
         log(`${label}: the caller's output budget is exhausted (max_tokens=${budget}): the conversation no longer fits the context window it was told for this model. Type /compact in the chat or start a new session.`);
       }
     };
+    // The temporary folder can be shared with other users. So the dump is
+    // written to a new file of its own that only the owner can read, and then
+    // moved to its name: a file or link someone left under that name is
+    // replaced, never written through. The answer does not wait for the disk.
     const dumpFailure = (code, model, text) => {
       try {
         const file = path.join(os.tmpdir(), "dshproxy-last-failed.json");
-        fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), url: req.url, lane: route.lane, model: parsed.model, served: model || null, code, trace, shape: describeShape(parsed), error: (text || "").slice(0, 2000) }, null, 2));
+        const temporary = `${file}.${crypto.randomBytes(8).toString("hex")}.tmp`;
+        const dump = JSON.stringify({ at: new Date().toISOString(), url: req.url, lane: route.lane, model: parsed.model, served: model || null, code, trace, shape: describeShape(parsed), error: (text || "").slice(0, 2000) }, null, 2);
+        fs.promises.writeFile(temporary, dump, { flag: "wx", mode: 0o600 })
+          .then(() => fs.promises.rename(temporary, file))
+          .catch(() => fs.promises.rm(temporary, { force: true }).catch(() => {}));
       } catch { /* diagnostics are best effort */ }
     };
     if (!route.ladder.length) {
@@ -399,7 +411,9 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
         }).catch(() => null)
         : Promise.resolve(null);
       if (verdict.failover && next && !res.destroyed) {
-        if (!read) upstreamRes.resume();
+        // Nobody reads this answer any more. It is closed, not read to its
+        // end: a body that stalls would otherwise stay open at the backend.
+        upstreamRes.destroy();
         log(`${label}: ${model} ${verdict.reason}${verdict.until ? `, skipped until about ${verdict.until.toLocaleTimeString()}` : ""}; using ${next}`);
         continue;
       }
@@ -442,7 +456,8 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
           if (found !== null && found - Date.now() > pausesLeft()) reset = found;
         }
         if (reset === null) {
-          if (!read) upstreamRes.resume();
+          // An answer too large to judge was left paused part-way: close it.
+          upstreamRes.destroy();
           index -= 1;
           continue;
         }
