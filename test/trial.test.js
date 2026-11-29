@@ -59,6 +59,38 @@ test("a signed-in service whose models never appear still fails the trial, witho
   assert.deepEqual(backend.seen.probes, [{ path: "/v1/responses", model: "gpt-6-luna" }]);
 });
 
+// The real supervisor's stop() resolves once the backend process has exited.
+// This one takes a moment to stop, as a process does, and says when it has.
+function slowToStop(backend, start) {
+  const seen = { stopped: false };
+  const createBackend = (options) => {
+    const fake = backend.createBackend(options);
+    return {
+      start: start || fake.start,
+      stop: async () => {
+        fake.stop();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        seen.stopped = true;
+      }
+    };
+  };
+  return { createBackend, seen };
+}
+
+test("the trial reports its result only after its backend has stopped", async (t) => {
+  const slow = slowToStop(fakeBackend(() => ACCOUNT_MODELS));
+  const result = await trial(t, slow);
+  assert.equal(result.ok, true);
+  assert.equal(slow.seen.stopped, true, "the trial reported while its backend was still stopping");
+});
+
+test("a trial whose backend did not start reports only after that backend has stopped", async (t) => {
+  const slow = slowToStop(fakeBackend(() => ACCOUNT_MODELS), () => Promise.reject(new Error("synthetic start failure")));
+  const result = await trial(t, slow);
+  assert.deepEqual(result, { ok: false, checks: ["did not start: synthetic start failure"] });
+  assert.equal(slow.seen.stopped, true, "the trial reported while its backend was still stopping");
+});
+
 test("a service without its usual trial model is tried on another of its models, never an image model", async (t) => {
   const backend = fakeBackend(() => [{ id: "claude-image-1", owned_by: "anthropic" }, { id: "claude-other-1", owned_by: "anthropic" }, ACCOUNT_MODELS[1]]);
   const result = await trial(t, backend);

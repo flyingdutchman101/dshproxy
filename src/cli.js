@@ -11,6 +11,7 @@ const { STATUS_PATH } = require("./gateway/server");
 const presets = require("./presets");
 const fs = require("fs");
 const http = require("http");
+const path = require("path");
 const { PREFIX: CONTROL_PREFIX } = require("./control");
 const { readLock, compareVersions } = require("./backend/updater");
 
@@ -588,8 +589,22 @@ async function main(argv, out = console.log, io = {}) {
       const state = await app.snapshot();
       const backend = await install(app.currentLock(state.home), state.paths.binDir, { log: out });
       fs.mkdirSync(state.authDir, { recursive: true });
-      fs.writeFileSync(state.paths.config, render({ host: state.settings.host, port: state.settings.backendPort, authDir: state.authDir, providers: state.readable }));
-      const code = await accounts.login(args[0], { binary: backend.path, configPath: state.paths.config });
+      // The sign-in program gets a configuration file of its own, for as long
+      // as it runs. backend-config.yaml is the running backend's: it holds the
+      // Management API key and the custom endpoints, and is not rewritten here.
+      // A sign-in needs the folder it saves to and no API key, so the file
+      // holds none. It is made anew, for this account only: whatever is at
+      // its path (a file a cut-short sign-in left, or a link) is removed first
+      // and never written through.
+      const configPath = path.join(state.home, "login-config.yaml");
+      fs.rmSync(configPath, { force: true });
+      fs.writeFileSync(configPath, render({ host: state.settings.host, port: state.settings.backendPort, authDir: state.authDir }), { flag: "wx", mode: 0o600 });
+      let code;
+      try {
+        code = await accounts.login(args[0], { binary: backend.path, configPath });
+      } finally {
+        fs.rmSync(configPath, { force: true });
+      }
       if (code !== 0) throw new Error(`Sign-in ended with exit code ${code}.`);
       out("Signed in. Run `dshproxy dsh apply` to offer the new models to DeepSeek Harness.");
       return undefined;

@@ -170,6 +170,114 @@ test("an installed version is not downloaded again", async (t) => {
   assert.equal(downloads, 1);
 });
 
+// ------------------------------- the download itself -------------------------------
+// The real download, from a server on this machine. Nothing leaves it.
+
+const listenLocal = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+const realSetTimeout = setTimeout;
+const pause = (ms) => new Promise((resolve) => realSetTimeout(resolve, ms));
+
+// The test owns the long waits: a wait of ten seconds or more ends only when
+// the test says that much time has passed. Shorter waits stay real, so
+// everything Node's own HTTP code times runs as usual.
+function ownLongWaits(t) {
+  let now = 0;
+  const held = new Set();
+  const realClear = clearTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, ms, ...args) => {
+    if (!(ms >= 10000)) return realSetTimeout(callback, ms, ...args);
+    const wait = { due: now + ms, run: () => callback(...args) };
+    held.add(wait);
+    return wait;
+  });
+  t.mock.method(globalThis, "clearTimeout", (wait) => (held.delete(wait) ? undefined : realClear(wait)));
+  return {
+    pass(ms) {
+      now += ms;
+      for (const wait of [...held].sort((a, b) => a.due - b.due)) {
+        if (wait.due <= now && held.delete(wait)) wait.run();
+      }
+    }
+  };
+}
+
+// Starts the real download of a pinned archive from `server`. `settled()` is
+// how the install ended, or "still waiting" when it has not ended.
+async function downloadFrom(t, server) {
+  const port = await listenLocal(server);
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const binDir = path.join(tempDir(t), "bin");
+  fs.mkdirSync(binDir);
+  const url = `http://127.0.0.1:${port}/release.zip`;
+  const lock = { name: "CLIProxyAPI", version: "9.9.9", assets: { [`${process.platform}-${process.arch}`]: { url, sha256: "0".repeat(64) } } };
+  const ended = install(lock, binDir).then(() => "installed", (error) => error.message);
+  const settled = (ms = 3000) => Promise.race([ended, pause(ms).then(() => "still waiting")]);
+  const received = () => fs.readdirSync(binDir).filter((name) => name.endsWith(".part")).reduce((sum, name) => sum + fs.statSync(path.join(binDir, name)).size, 0);
+  return { url, lock, binDir, settled, received };
+}
+
+test("a download from a server that takes the request and never answers is given up, with one sentence", async (t) => {
+  const clock = ownLongWaits(t);
+  const asked = Promise.withResolvers();
+  const download = await downloadFrom(t, http.createServer(() => asked.resolve()));
+  await asked.promise;
+  // Two minutes pass and the server has said nothing.
+  clock.pass(120000);
+  assert.equal(await download.settled(), `The download server sent nothing for 60 seconds, so the download was given up: ${download.url}`);
+  assert.equal(fs.existsSync(binaryPath(download.lock, download.binDir)), false);
+});
+
+test("a download that stops partway is given up after a minute of silence, and a slow one is not cut off", async (t) => {
+  const clock = ownLongWaits(t);
+  let response = null;
+  const asked = Promise.withResolvers();
+  const download = await downloadFrom(t, http.createServer((_request, answer) => {
+    response = answer;
+    answer.writeHead(200, { "content-type": "application/octet-stream", "content-length": "1000000" });
+    answer.write(Buffer.alloc(4096));
+    asked.resolve();
+  }));
+  const arrived = async (bytes) => {
+    for (let waited = 0; download.received() < bytes; waited += 20) {
+      assert.ok(waited < 10000, `only ${download.received()} of ${bytes} bytes arrived`);
+      await pause(20);
+    }
+  };
+  await asked.promise;
+  await arrived(4096);
+  // A slow download: the next piece comes 45 seconds later, and 45 seconds
+  // after that the download is still going.
+  clock.pass(45000);
+  response.write(Buffer.alloc(4096));
+  await arrived(8192);
+  clock.pass(45000);
+  assert.equal(await download.settled(300), "still waiting");
+  // Then the server stops for two minutes.
+  clock.pass(120000);
+  assert.equal(await download.settled(), `The download server sent nothing for 60 seconds, so the download was given up: ${download.url}`);
+  assert.equal(fs.existsSync(binaryPath(download.lock, download.binDir)), false);
+});
+
+test("a download a server answers in full is installed", async (t) => {
+  const dir = tempDir(t);
+  const { zip, sha256 } = makeZip(dir);
+  const server = http.createServer((_request, answer) => answer.end(fs.readFileSync(zip)));
+  const port = await listenLocal(server);
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const binDir = path.join(dir, "bin");
+  fs.mkdirSync(binDir);
+  const lock = { ...lockFor(sha256), assets: { [`${process.platform}-${process.arch}`]: { url: `http://127.0.0.1:${port}/release.zip`, sha256 } } };
+  const result = await install(lock, binDir);
+  assert.equal(result.installed, true);
+  assert.equal(fs.readFileSync(result.path, "utf8"), "fake backend binary");
+});
+
 test("a platform without a pinned download is refused", () => {
   assert.throws(() => assetFor({ name: "CLIProxyAPI", version: "9.9.9", assets: {} }, "win32", "x64"), /no pinned download for win32-x64/);
 });
@@ -229,6 +337,23 @@ test("a port held by another program stops the start and leaves that program run
   await assert.rejects(supervisor.start(), /already in use/);
   assert.equal(supervisor.state().running, false);
   assert.equal(await (await fetch(`http://127.0.0.1:${port}/`)).text(), "other program");
+});
+
+test("a backend program that cannot be started is reported at once, not after the wait for its first answer", async (t) => {
+  // A port nothing listens on.
+  const spare = http.createServer();
+  await new Promise((resolve) => spare.listen(0, "127.0.0.1", resolve));
+  const { port } = spare.address();
+  await new Promise((resolve) => spare.close(resolve));
+  const dir = tempDir(t);
+  const lines = [];
+  // The folder is there; the program is not.
+  const supervisor = createSupervisor({ binary: path.join(dir, PROGRAM), configPath: path.join(dir, "config.yaml"), host: "127.0.0.1", port, log: (line) => lines.push(line) });
+  const started = Date.now();
+  await assert.rejects(supervisor.start({ timeoutMs: 6000 }), /^Error: The backend program could not be started: spawn .*ENOENT\.$/);
+  assert.ok(Date.now() - started < 3000, `the failure took ${Date.now() - started} ms to be reported`);
+  assert.equal(supervisor.state().running, false);
+  assert.equal(lines.filter((line) => /could not start/.test(line)).length, 1);
 });
 
 test("a saved key decrypts with its key and with no other", () => {

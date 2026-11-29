@@ -66,6 +66,125 @@ test("the status for the Windows app is one JSON document without key values", (
   assert.ok(status.models.includes("lane-main"));
 });
 
+// ------------------------------- dshproxy login -------------------------------
+// A data folder as a running gateway leaves it, with the backend program
+// already there, so nothing is downloaded. No key here is a real key.
+const PROVIDER_KEY = "sk-test-provider-key-must-not-reach-the-sign-in-0123456789";
+const CUSTOM_KEY = "sk-test-custom-key-must-not-reach-the-sign-in-9876543210";
+
+// `ending`: how the stand-in sign-in program ends: an exit code, or "killed".
+// On macOS the program is a script that notes how it was started and keeps a
+// copy and a listing of the configuration it was given. On Windows it is a
+// file that cannot be run, so only what the command writes can be checked.
+function signInHome(t, ending = 0) {
+  const home = tempHome(t);
+  fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ port: 65435, backendPort: 65436 }));
+  assert.equal(run(home, ["key", "set", "deepseek"], `${PROVIDER_KEY}\n`).status, 0);
+  assert.equal(run(home, ["key", "custom", "add", "litellm", "http://127.0.0.1:4000/v1", "m1"], `${CUSTOM_KEY}\n`).status, 0);
+  const lock = require("../backend.lock.json");
+  const seen = path.join(home, "bin", lock.version);
+  fs.mkdirSync(seen, { recursive: true });
+  const end = ending === "killed" ? "kill -9 $$" : `exit ${Number(ending)}`;
+  fs.writeFileSync(path.join(seen, process.platform === "win32" ? "cli-proxy-api.exe" : "cli-proxy-api"),
+    `#!/bin/sh\nprintf "%s\\n" "$@" > ./started-with\ncp "$2" ./given-config.yaml\nls -l "$2" > ./given-listing\n${end}\n`, { mode: 0o700 });
+  // The file the running backend uses: with the Management API key, the
+  // provider key and the custom endpoint.
+  const { render } = require("../src/backend/config");
+  const live = render({
+    host: "127.0.0.1",
+    port: 65436,
+    authDir: path.join(home, "auth"),
+    providers: { deepseek: { region: "international", apiKey: PROVIDER_KEY } },
+    custom: [{ name: "litellm", baseUrl: "http://127.0.0.1:4000/v1", apiKey: CUSTOM_KEY, models: ["m1"] }],
+    managementKey: "k".repeat(64)
+  });
+  const liveFile = path.join(home, "backend-config.yaml");
+  fs.writeFileSync(liveFile, live);
+  const own = path.join(home, "login-config.yaml");
+  return { home, seen, live, liveFile, own };
+}
+
+const onMacOnly = process.platform === "win32" ? { skip: "the stand-in sign-in program is a shell script" } : {};
+
+test("signing in from the command line leaves the running gateway's backend configuration as it is", (t) => {
+  const { home, live, liveFile, own } = signInHome(t);
+  const login = run(home, ["login", "claude"]);
+  if (process.platform !== "win32") assert.equal(login.status, 0, login.stderr);
+  const after = require("yaml").parse(fs.readFileSync(liveFile, "utf8"));
+  assert.equal(after.management["secret-key"], "k".repeat(64), "the sign-in removed the Management API key the running gateway uses");
+  assert.deepEqual((after["api-keys"]?.["openai-compatibility"] || []).map((group) => group.name), ["deepseek", "litellm"], "the sign-in removed the custom endpoint");
+  assert.equal(fs.readFileSync(liveFile, "utf8"), live);
+  assert.equal(fs.existsSync(own), false, "the sign-in's own configuration was left behind");
+});
+
+test("the sign-in program gets a configuration of its own, private to this account and without any API key", onMacOnly, (t) => {
+  const { home, seen, liveFile, own } = signInHome(t);
+  const login = run(home, ["login", "claude"]);
+  assert.equal(login.status, 0, login.stderr);
+  assert.match(login.stdout, /Signed in\./);
+  assert.deepEqual(fs.readFileSync(path.join(seen, "started-with"), "utf8").trim().split("\n"), ["-config", own, "-claude-login"]);
+  assert.notEqual(own, liveFile);
+  const given = fs.readFileSync(path.join(seen, "given-config.yaml"), "utf8");
+  assert.ok(!given.includes(PROVIDER_KEY) && !given.includes(CUSTOM_KEY), "the sign-in was given an API key");
+  const config = require("yaml").parse(given);
+  assert.equal(config["api-keys"], undefined);
+  assert.equal(config.management["secret-key"], "");
+  // What a sign-in needs: where to save it, and the backend's address.
+  assert.equal(config.oauth["auth-dir"], path.join(home, "auth"));
+  assert.deepEqual(config.server, { host: "127.0.0.1", port: 65436 });
+  assert.match(fs.readFileSync(path.join(seen, "given-listing"), "utf8"), /^-rw-------/);
+  assert.equal(login.stdout.includes(PROVIDER_KEY) || login.stderr.includes(PROVIDER_KEY), false);
+});
+
+test("the sign-in's own configuration is removed however the sign-in ends", onMacOnly, (t) => {
+  // The sign-in program fails.
+  const failed = signInHome(t, 3);
+  const failure = run(failed.home, ["login", "claude"]);
+  assert.equal(failure.status, 1);
+  assert.match(failure.stderr, /Sign-in ended with exit code 3\./);
+  assert.equal(fs.existsSync(path.join(failed.seen, "given-config.yaml")), true, "the sign-in program did not run");
+  assert.equal(fs.existsSync(failed.own), false, "left behind after a failed sign-in");
+
+  // The sign-in program is killed.
+  const killed = signInHome(t, "killed");
+  const cut = run(killed.home, ["login", "claude"]);
+  assert.equal(cut.status, 1);
+  assert.match(cut.stderr, /Sign-in ended with exit code 1\./);
+  assert.equal(fs.existsSync(path.join(killed.seen, "given-config.yaml")), true, "the sign-in program did not run");
+  assert.equal(fs.existsSync(killed.own), false, "left behind after a killed sign-in");
+
+  // The command throws: the sign-in program cannot be run, or the provider is unknown.
+  const broken = signInHome(t);
+  fs.chmodSync(path.join(broken.seen, "cli-proxy-api"), 0o600);
+  const refused = run(broken.home, ["login", "claude"]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /EACCES/);
+  assert.equal(fs.existsSync(broken.own), false, "left behind after a sign-in program that could not be run");
+  const unknown = run(broken.home, ["login", "nobody"]);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /Unknown provider "nobody"/);
+  assert.equal(fs.existsSync(broken.own), false, "left behind after an unknown provider");
+  for (const { live, liveFile } of [failed, killed, broken]) assert.equal(fs.readFileSync(liveFile, "utf8"), live);
+});
+
+test("a link or a leftover file where the sign-in's configuration goes is replaced, never written through", onMacOnly, (t) => {
+  const { home, seen, own } = signInHome(t);
+  const elsewhere = path.join(home, "someone-elses-file");
+  fs.writeFileSync(elsewhere, "not to be touched\n");
+  fs.symlinkSync(elsewhere, own);
+  assert.equal(run(home, ["login", "claude"]).status, 0);
+  assert.equal(fs.readFileSync(elsewhere, "utf8"), "not to be touched\n");
+  assert.match(fs.readFileSync(path.join(seen, "given-listing"), "utf8"), /^-rw-------/);
+
+  // A file a cut-short sign-in left, readable by others.
+  fs.writeFileSync(own, "left over\n", { mode: 0o644 });
+  fs.chmodSync(own, 0o644);
+  assert.equal(run(home, ["login", "claude"]).status, 0);
+  assert.match(fs.readFileSync(path.join(seen, "given-listing"), "utf8"), /^-rw-------/);
+  assert.match(fs.readFileSync(path.join(seen, "given-config.yaml"), "utf8"), /auth-dir/);
+  assert.equal(fs.existsSync(own), false);
+});
+
 test("an empty API key is refused and nothing is saved", (t) => {
   const home = tempHome(t);
   const set = run(home, ["key", "set", "deepseek"], "\n");

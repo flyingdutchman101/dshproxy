@@ -107,7 +107,9 @@ async function runTrial({ binary, authDir, workDir, accounts, providers = {}, lo
     checks.push(`did not start: ${error.message}`);
     ok = false;
   } finally {
-    supervisor.stop();
+    // The result is reported only once the trial process has gone: the caller
+    // may restart the gateway, or try again, straight after.
+    await supervisor.stop();
     fs.rmSync(configPath, { force: true });
   }
   return { ok, checks };

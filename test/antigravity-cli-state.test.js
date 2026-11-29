@@ -53,3 +53,27 @@ test('discovery caches only the account catalog; off cancels a running turn and 
   await assert.rejects(provider.configure('connect',{home,spawnImpl(){throw Error('signed out');}}),/could not connect/i);
   assert.deepEqual(provider.status({home}).models,[], 'failed refresh must withdraw the previous account catalog');
 });
+
+test('a turn returns, or fails, only after its ACP process has closed', async t=>{
+  const provider=require('../src/antigravity-cli/provider');
+  const {spawn}=require('node:child_process');
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'dsh-agy-closed-'));
+  const key=process.platform==='win32'?'LOCALAPPDATA':'HOME', previous=process.env[key];
+  process.env[key]=tmp;
+  t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;fs.rmSync(tmp,{recursive:true,force:true});});
+  const exe=process.platform==='win32'?path.join(tmp,'agy','bin','agy.exe'):path.join(tmp,'.local','bin','agy');
+  fs.mkdirSync(path.dirname(exe),{recursive:true});fs.writeFileSync(exe,'unused',{mode:0o700});
+  const home=path.join(tmp,'proxy');
+  // A synthetic ACP agent: one model, one answer. The test keeps the process it started.
+  let child;
+  const start=model=>(_actual,_args,opts)=>child=spawn(process.execPath,['-e',`const reply=(m)=>console.log(JSON.stringify({jsonrpc:'2.0',...m}));require('node:readline').createInterface({input:process.stdin}).on('line',s=>{const q=JSON.parse(s);switch(q.method){case 'initialize':return reply({id:q.id,result:{protocolVersion:1}});case 'session/new':return reply({id:q.id,result:{sessionId:'s',models:{currentModelId:'m',availableModels:[{modelId:${JSON.stringify(model)},name:'Synthetic'}]}}});case 'session/set_model':return reply({id:q.id,result:{}});case 'session/prompt':reply({method:'session/update',params:{sessionId:'s',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'done'}}}});return reply({id:q.id,result:{stopReason:'end_turn'}});}})`],opts);
+  const closed=()=>child.exitCode!==null||child.signalCode!==null;
+  const state=await provider.configure('connect',{home,spawnImpl:start('m')});
+  const opts={home,expectedRevision:state.revision,modelId:'m',cwd:tmp,text:'synthetic prompt'};
+  child=null;
+  assert.equal(await provider.turn({...opts,spawnImpl:start('m')}),'done');
+  assert.equal(closed(),true,'the turn returned while its ACP process was still running');
+  child=null;
+  await assert.rejects(provider.turn({...opts,spawnImpl:start('changed')}),/no longer available/);
+  assert.equal(closed(),true,'the turn failed while its ACP process was still running');
+});

@@ -28,10 +28,35 @@ function sha256File(file) {
   });
 }
 
+// A download server that has sent nothing for this long has stopped answering.
+// The wait starts again with every piece that arrives, so a slow download is
+// never cut off for being slow.
+const DOWNLOAD_SILENCE_MS = 60000;
+
 async function downloadTo(url, file) {
-  const response = await fetch(url, { redirect: "follow" });
-  if (!response.ok || !response.body) throw new Error(`Download failed with HTTP ${response.status}: ${url}`);
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(file));
+  const silence = new AbortController();
+  let timer;
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => silence.abort(), DOWNLOAD_SILENCE_MS);
+  };
+  heard();
+  try {
+    const response = await fetch(url, { redirect: "follow", signal: silence.signal });
+    if (!response.ok || !response.body) throw new Error(`Download failed with HTTP ${response.status}: ${url}`);
+    const noted = async function* (pieces) {
+      for await (const piece of pieces) {
+        heard();
+        yield piece;
+      }
+    };
+    await pipeline(Readable.fromWeb(response.body), noted, fs.createWriteStream(file));
+  } catch (error) {
+    if (silence.signal.aborted) throw new Error(`The download server sent nothing for ${DOWNLOAD_SILENCE_MS / 1000} seconds, so the download was given up: ${url}`);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Each system's own tar: Windows ships one in System32, macOS in /usr/bin.

@@ -118,6 +118,7 @@ async function turn({home=homeDir(),expectedRevision,modelId,text,cwd,signal,onP
   if (signal?.aborted || !current()) throw new Error('Antigravity CLI turn cancelled.');
   signal?.addEventListener('abort',abort,{once:true});
   const timer = setInterval(()=>{ if (!current()) abort(); },250); timer.unref();
+  // The turn ends, either way, only once ACP has closed: no agent process outlives its turn.
   let agent;
   try {
     agent = await require('./client').connect({executable:state.executable,cwd,signal:controller.signal,spawnImpl,
@@ -128,6 +129,6 @@ async function turn({home=homeDir(),expectedRevision,modelId,text,cwd,signal,onP
     const result=await agent.prompt(modelId,text,current);
     if(!current()) throw new Error('Antigravity CLI turn cancelled.');
     return result;
-  } finally { clearInterval(timer); signal?.removeEventListener('abort',abort); agent?.close(); }
+  } finally { clearInterval(timer); signal?.removeEventListener('abort',abort); await agent?.close(); }
 }
 module.exports={status,configure,turn,generation,discover,inspect,enable,TEST_PROMPT};
