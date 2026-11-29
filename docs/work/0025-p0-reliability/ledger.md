@@ -8,7 +8,7 @@
 | S3 verify | done | lead reran: 15 new tests red on base sources; 312 pass, 0 fail on the fix; `check.js` OK; diff read line by line; [reports/S3.md](reports/S3.md) |
 | S4 verify | done | lead reran: 13 new tests red on base sources; 159 pass, 0 fail; [reports/S4.md](reports/S4.md) |
 | S5 verify (local: tests skipped off Windows) | done locally, **Windows unobserved** | lead reran: lane-name test red on base sources, green after; 69 pass, 0 fail, 6 Windows-only skipped; KitChecks 49/49 and app build by the implementer; [reports/S5.md](reports/S5.md) lists what Windows CI must show |
-| Integration: check.js, node --test, KitChecks | done before FIX2; rerun after | `check.js` 215 files OK; `node --test` three runs: 1437 tests, 1422 pass, 0 fail, 15 skipped; KitChecks 49 passed |
+| Integration: check.js, node --test, KitChecks | done (after FIX2, on `26c6067`) | `check.js` 215 files OK; `node --test` twice: 1448 tests, 1433 pass, 0 fail, 15 skipped (11 platform skips from before, 4 new Windows-only); KitChecks 49 passed, 0 failed |
 | Independent review (branch) | done; findings fixed in FIX2 (lead reran: 13 new tests red on the previous sources, 175 pass, 0 fail after; [reports/FIX2.md](reports/FIX2.md)) | (a) cross-family, diff only: `gemini-4-carbon-high` through the gateway's reviewer lane, [reports/review-cross-family.txt](reports/review-cross-family.txt); (b) fresh-context **self-review** that ran code: no blocker, 1 major (a Windows timing bound), 8 minor. Accepted findings are in [briefs/FIX2.md](briefs/FIX2.md) |
 | Independent review (S3, money) | done (self-review) | fresh-context **self-review** (same model family; the reviewer lane tool has no route in this session): no blocker, no major, 3 minor; F1 and F2 sent to a fix implementer ([briefs/S3-fix1.md](briefs/S3-fix1.md)); fix accepted: 7 new tests red on `59dabe7`, 45/45 green, 30 loops without a flake ([reports/S3-fix1.md](reports/S3-fix1.md)) |
 | Push approval, then CI on Windows and macOS | open |  |
@@ -19,6 +19,7 @@ Next step: the user decides about pushing `p0-reliability`. Windows CI is the fi
 
 `<slice> | <status> | verify | files | fix rounds | commit`
 
+- FIX2 | accepted | 175 pass, 0 fail; red 13 on the previous sources | 12 | 0 | `26c6067`
 - S1 | accepted with concerns ruled | 189 pass, 0 fail; red 11 on base | 4 | 0 | `a7e2d2a` on `p0/s1-daemon`
 - S3 | accepted with concerns ruled | 312 pass, 0 fail; red 15 on base | 15 | 1 | `59dabe7` + fix on `p0/s3-paid`
   - A3.1, A3.2c: not defects (rulings below). A3.2b: only the post-spend availability check changed; cancel still kills and cleans.
