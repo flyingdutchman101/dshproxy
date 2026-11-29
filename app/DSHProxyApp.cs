@@ -316,24 +316,10 @@ namespace DSHProxy
             return null;
         }
 
-        // The child splits its command line by the CommandLineToArgvW rules:
-        // a backslash stands for itself unless a quote follows the run it is
-        // in. So the backslashes before a quote, and those before the closing
-        // quote, are doubled; otherwise the child would read \" as a quote.
         private static string Quote(string arg)
         {
             if (arg.Length > 0 && arg.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return arg;
-            var quoted = new StringBuilder("\"");
-            var backslashes = 0;
-            foreach (var c in arg)
-            {
-                if (c == '\\') { backslashes++; continue; }
-                quoted.Append('\\', c == '"' ? backslashes * 2 + 1 : backslashes);
-                quoted.Append(c);
-                backslashes = 0;
-            }
-            quoted.Append('\\', backslashes * 2);
-            return quoted.Append('"').ToString();
+            return "\"" + arg.Replace("\"", "\\\"") + "\"";
         }
 
         private ProcessStartInfo Info(string[] args)

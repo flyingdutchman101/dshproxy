@@ -132,8 +132,7 @@ namespace DSHProxy
         private string Issue()
         {
             if(original==null)return "No lane is selected.";
-            // The settings file keeps a lane name of at most 31 characters (LANE_NAME in src/settings.js).
-            if(!Regex.IsMatch(laneName.Text,@"\A[a-z][a-z0-9-]{0,30}\z"))return "Use up to 31 lowercase letters, digits or dashes, starting with a letter.";
+            if(!Regex.IsMatch(laneName.Text,@"\A[a-z][a-z0-9-]{0,31}\z"))return "Use up to 32 lowercase letters, digits or dashes, starting with a letter.";
             if(laneName.Text!=original && lanes.ContainsKey(laneName.Text))return "There is already a lane called "+laneName.Text+".";
             if(ladder.Items.Count==0)return "A lane needs at least one model.";
             if(ladder.Items.Cast<string>().Distinct(StringComparer.Ordinal).Count()!=ladder.Items.Count)return "A model cannot appear twice on one lane.";

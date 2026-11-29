@@ -30,10 +30,10 @@ struct LaneEditorSheet: View {
     private var lane: Lane? { lanes.first { $0.name == selected } }
     private var originalName: String { lane?.name ?? selected }
 
-    /// The names the settings file keeps (LANE_NAME in src/settings.js): at most 31 characters.
+    /// The same rule as POST lanes/set: ^[a-z][a-z0-9-]{0,31}$.
     private var nameProblem: String? {
-        if name.range(of: #"^[a-z][a-z0-9-]{0,30}$"#, options: .regularExpression) == nil {
-            return "A lane name is lowercase letters, digits and dashes, starting with a letter, at most 31 characters."
+        if name.range(of: #"^[a-z][a-z0-9-]{0,31}$"#, options: .regularExpression) == nil {
+            return "A lane name is lowercase letters, digits and dashes, starting with a letter, at most 32 characters."
         }
         if name != originalName, lanes.contains(where: { $0.name == name }) {
             return "There is already a lane called \(name)."
@@ -124,7 +124,7 @@ struct LaneEditorSheet: View {
                     .frame(width: 220)
                     .onSubmit { if canSave { save() } }
                     .accessibilityLabel("Lane name, without the lane- prefix")
-                    .accessibilityHint("Lowercase letters, digits and dashes, starting with a letter, at most 31 characters.")
+                    .accessibilityHint("Lowercase letters, digits and dashes, starting with a letter, at most 32 characters.")
                 if saving { ProgressView().controlSize(.small).accessibilityLabel("Saving the lane") }
                 Spacer(minLength: 0)
             }
