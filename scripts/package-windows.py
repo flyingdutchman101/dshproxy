@@ -18,13 +18,13 @@ PLUGIN = 'integrations/dsh-video/'
 PUBLIC_ICON = '8edf565731e7fe24d8d489807c8f4df9f115713fe46d2fe0d7beb259b6ebedff'
 # Exact paths only: a new tracked fixture, secret, evidence file or script cannot
 # enter the kit merely because it lives in a runtime directory.
-TRACKED = set('LICENSE package.json package-lock.json backend.lock.json bin/dshproxy.js bin/dshproxy-krea.js app/DSHProxyApp.cs app/AcpGuardian.cs app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/DisplayContract.cs app/Skin.cs app/build.ps1 app/icon/DSHProxy.ico app/icon/NOTICE.md app/logos/SOURCE.md src/voice/README.md'.split())
+TRACKED = set('LICENSE package.json package-lock.json backend.lock.json bin/dshproxy.js bin/dshproxy-krea.js app/DSHProxyApp.cs app/AcpGuardian.cs app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/Skin.cs app/build.ps1 app/icon/DSHProxy.ico app/icon/NOTICE.md app/logos/SOURCE.md src/voice/README.md'.split())
 TRACKED.update('app/logos/'+name+'.png' for name in 'alibaba antigravity bytedance claude codex deepseek kimi krea minimax mistral moonshot openrouter qwen zai'.split())
 TRACKED.update(PLUGIN+name for name in '''FOREPLAY.md README.md cordis.patch.yml icon.svg index.js locale/en.json package.json runner.cjs lib/antigravity-picker.js lib/antigravity-setup.js lib/bridge.js lib/config.js lib/foreplay-policy.js lib/foreplay.js lib/submit.js lib/tools.js'''.split())
 for subdir, names in {
-    '': 'accounts api-catalog app catalog cli control daemon default-lanes display filelock keywrap-darwin lanes limits login models platform presets primary secrets settings',
+    '': 'accounts api-catalog app catalog cli control daemon default-lanes filelock keywrap-darwin lanes limits login models platform presets primary providers secrets settings',
     'antigravity-cli/': 'client desktop process-tree provider setup-platform setup', 'backend/': 'config install management supervisor trial updater',
-    'dsh/': 'bundle profile', 'gateway/': 'content failover request server sessions', 'krea-helper/': 'mcp oauth',
+    'daemon/': 'drain offerings', 'dsh/': 'bundle profile', 'gateway/': 'content failover request server sessions', 'krea-helper/': 'mcp oauth',
     'provider-picker/': 'foreplay-child foreplay-tools index settings voice-child voice', 'research/': 'command',
     'self-update/': 'candidate command desktop-host desktop-worker install-worker install result',
     'video/': 'catalog command elevenlabs keys krea-preset settings transport workspace',
