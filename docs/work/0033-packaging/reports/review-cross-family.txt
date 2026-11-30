@@ -1,0 +1,28 @@
+served by: gemini-4-carbon-high
+
+1. **`scripts/kit-manifest.json:8-25` — BLOCKER**
+   `include` (`bin/**`, `src/**`, `integrations/dsh-video/**`, `app/logos/**`) combined with global `extensions` (`.js`, `.mjs`, `.cjs`, `.json`, `.md`, `.yml`, `.png`, `.svg`, `.ico`) and narrow `exclude` lets forbidden tracked files ship in both kits:
+   - Helper scripts (`integrations/dsh-video/scripts/gen.js`, `bin/dev-dump.js`), evidence/docs (`integrations/dsh-video/evidence/shot.png`, `integrations/dsh-video/docs/notes.md`), and tests/fixtures (`src/x/__tests__/a.js`, `src/x/a.spec.js`, `src/x/mocks/a.json`) pass both `package-windows.py` and `npm test`.
+   - `tests/`, `__fixtures__/`, `*fixture*`, `docs/`, and `.github/` are checked only in `test/p7-kit-manifest.test.js:39`, not in `kit-manifest.json`, so running `package-windows.py` or `package-macos.py` directly packs `src/video/__fixtures__/token.json` into the kit.
+   - `glob()` (`scripts/package-windows.py:39-42`) matches leading dots (`*` -> `[^/]*`, `**` -> `.*`) and `exclude` lacks `**/.*` and `**/.*/**`, so tracked dotfiles/configs like `src/.secrets.json`, `integrations/dsh-video/.env.json`, or `integrations/dsh-video/.github/workflows/ci.yml` enter the kit.
+
+2. **`scripts/package-windows.py:45` (and `test/p7-kit-manifest.test.js:23`) — MAJOR**
+   `glob()` compiles patterns case-sensitively (`re.compile(out + r'\Z')`). On case-insensitive Windows/macOS checkouts, a tracked `src/Test/helper.js`, `src/Fixtures/sample.json`, or `src/foo.Test.js` matches lowercase `src/**` in `include` while bypassing lowercase `**/test/**`, `**/fixtures/**`, and `**/*.test.js` in `exclude`, shipping in both kits.
+
+3. **`test/structure-packaging.test.js:22-33` — MAJOR**
+   Criterion P1's test checks raw substring presence in `scripts/kit-manifest.json` instead of the resolved Windows and macOS kits, and only walks `src/` (skipping shipped modules in `bin/` and `integrations/dsh-video/`):
+   - Because `kit-manifest.json:28` contains `"drop": ["app/**"]`, if `src/login.js` reads `path.join(__dirname, "..", "app", "banner.png")`, `target.replace(/[^/]+$/, "**")` produces `"app/**"`, `manifest.includes("app/**")` is `true`, and the test passes when `app/banner.png` is in neither kit.
+   - If `src/login.js` reads `app/icon/mark.png` and `"app/icon/mark.png"` is added to `include` without `macos.keep` (or added to `exclude`), `manifest.includes(target)` is `true` and the test passes while the macOS kit omits the file.
+
+4. **`scripts/package-windows.py:70,81-86` — MAJOR**
+   Previously every file in `TRACKED | AUTO` was verified in `regular_index`. Now `exact` skips every pattern in `include` (and `macos.keep`) containing `*`, and `MANIFEST` (`scripts/kit-manifest.json`) is never checked in `modes`:
+   - Scenario: `git rm bin/dshproxy-krea.js` or renaming `app/logos/` (so `app/logos/**` matches zero files) no longer raises `Missing tracked release inputs`, silently building an incomplete kit; an untracked/unstaged `scripts/kit-manifest.json` on disk is also accepted without checking `modes.get('scripts/kit-manifest.json') in REGULAR`.
+
+5. **`test/p7-kit-manifest.test.js:31` — MINOR**
+   `.filter(([meta]) => /^100(644|755) \w+ 0$/.test(meta))` silently drops symlinks (`120000`), gitlinks (`160000`), and unmerged entries (`stage != 0`) instead of failing. A tracked symlink `app/logos/partner.png` passes `npm test` and fails only during release packaging.
+
+6. **`README.md:332,375` — MINOR**
+   - Line 332 states `KitChecks` "prints one line per check" (contradicting Spec T1: the 53 checks also "print their count", adding a summary line) and "CI runs it on every macOS job" (untrue for macOS jobs that only package kits or run smoke checks, and no workflow is updated in this diff).
+   - Line 375 states the desktop apps "come in a ZIP kit that you extract", whereas a non-CI Windows source kit ZIP (`scripts/package-windows.py:4-5`) contains only sources and still requires running `Build-Windows.cmd` after extraction.
+
+Focus (3) zip determinism: no finding.
