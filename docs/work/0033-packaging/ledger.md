@@ -18,12 +18,14 @@
 | S4 verify | done | the same 53 checks before and after (the scout's 54 counted the function definition); `KitChecks IdleStop` runs 4; the app builds |
 | S1 verify | done before review | the Windows kit equals the one before plus `app/icon/favicon-32.png` (lead compared per-file digests) and the I1 change of `app/icon/NOTICE.md`; macOS file list +favicon only |
 | Gate check, KitChecks, app build, kit comparison | rerun after FIX1 | gate pass 30 Nov 13:41; KitChecks 53/53 |
-| Reviews | fix round 1 | both reviews: the manifest's broad globs let a planted secret, test, script or evidence file into the kit (19 of 19 in a probe), and a missing file no longer stops the build — [briefs/FIX1.md](briefs/FIX1.md) |
+| Reviews | done; FIX1: narrow includes, refusals in the packager (case-insensitive), a committed `scripts/kit-files.txt` checked both ways; lead reran in a clone: six planted files stop the build, a removed logo stops it; the Windows zip digest unchanged (`871c2980…`). Earlier: | both reviews: the manifest's broad globs let a planted secret, test, script or evidence file into the kit (19 of 19 in a probe), and a missing file no longer stops the build — [briefs/FIX1.md](briefs/FIX1.md) |
 | PR, CI, merge | open | |
 
-Next step: FIX1 (the manifest's safety), then gate, PR.
+Next step: PR, CI, fast-forward `main`; then the program gate.
 
 ## Rulings
+
+- Ruling: `src/secrets.js` matches the `*secret*` refusal and is accepted by name (`REVIEWED_NAMES`) — it is the code that protects keys at rest, not a secret.
 
 - Ruling: the change to `app/icon/NOTICE.md` (I1) is the second ruled difference in the Windows kit, beside K1.
 - Note (review): `test/structure-packaging.test.js` rule 2 checks the manifest's text, not the resolved kits, and reads only `src/`; it is frozen now. `test/p7-kit-manifest.test.js` and FIX1's kit list carry the real check.
