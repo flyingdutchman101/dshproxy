@@ -17,11 +17,11 @@
 | S3 verify | done | rename; the plugin's 176 tests pass; the new order test red on the base (no export) |
 | S2 verify | done | lead reran: the code-decides tests red on the previous runner (FAILED instead of SIGN_IN_REQUIRED; SIGN_IN_REQUIRED instead of FAILED for an unknown code), the plugin and p5 tests green; an error with an unmapped code gets the cautious answer |
 | S4 verify | done | lead reran the syntax-tree script: same for all three files; no line over 200 characters; the script caught a changed constant in a scratch copy |
-| Gate check, KitChecks | open | |
-| Reviews | open | |
+| Gate check, KitChecks | done | `gate-r5c` pass; KitChecks 53/53 |
+| Reviews | done | (a) other model family, diff only (`gemini-4-carbon-high`): no finding on the five money questions (terse); (b) fresh-context **self-review** that ran code: 0 blocker, 0 major; every new "not sent" code is set before anything is sent; 2 minor closed by the lead (the syntax script now compares a tagged template's raw text — probe: a changed `String.raw` template reads different, a changed quote style still same; a structural rule that the deciding files read an error's message only inside `legacyCode`) |
 | PR, CI, merge | open | |
 
-Next step: S4 (formatting), on `main` with R4 merged.
+Next step: PR, CI, fast-forward `main`.
 
 ## Rulings
 

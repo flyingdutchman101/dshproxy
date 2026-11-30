@@ -9,7 +9,9 @@
 const fs = require("fs");
 const { execFileSync } = require("child_process");
 
-const IGNORED = new Set(["start", "end", "loc", "range", "raw"]);
+// `raw` is dropped on plain literals only: a tagged template receives the raw
+// text of its parts at run time, so there it is compared.
+const IGNORED = new Set(["start", "end", "loc", "range"]);
 
 function loadParser() {
   try {
@@ -21,8 +23,10 @@ function loadParser() {
 }
 
 function tree(acorn, text, sourceType) {
-  return JSON.stringify(acorn.parse(text, { ecmaVersion: "latest", sourceType }), (key, value) => {
+  return JSON.stringify(acorn.parse(text, { ecmaVersion: "latest", sourceType }), function (key, value) {
+    // `this` is the object that holds `key` (a plain function, not an arrow).
     if (IGNORED.has(key)) return undefined;
+    if (key === "raw" && this && this.type === "Literal") return undefined;
     if (typeof value === "bigint") return `${value}n`;
     if (value instanceof RegExp) return String(value);
     return value;

@@ -53,3 +53,25 @@ test("the plugin's home folder helper is named for what it gives", () => {
   const text = fs.readFileSync(path.join(ROOT, "integrations/dsh-video/lib/foreplay-policy.js"), "utf8");
   assert.ok(!/\bforeplayHome\b/.test(text), "foreplayHome returns the DSHProxy data folder; name it so");
 });
+
+// Tightened after review: the files that decide an outcome read an error's
+// message nowhere but inside legacyCode, however the reading is written
+// (a comparison, a regular expression, a switch, a lookup, an alias).
+test("the deciding files read an error's message only inside legacyCode", () => {
+  const found = [];
+  const DECIDING = ["integrations/dsh-video/runner.cjs", "integrations/dsh-video/lib/submit.js", "integrations/dsh-video/lib/tools.js", "integrations/dsh-video/lib/bridge.js", "src/video/picker/child.js"];
+  for (const name of DECIDING) {
+    let legacy = false;
+    let depth = 0;
+    code(fs.readFileSync(path.join(ROOT, name), "utf8")).forEach((line, index) => {
+      if (/function\s+legacyCode\s*\(/.test(line)) { legacy = true; depth = 0; }
+      if (legacy) {
+        depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
+        if (depth <= 0 && /\}/.test(line)) legacy = false;
+        return;
+      }
+      if (/\b(error|err|e|failure|reason|cause)\??\.message\b|\[\s*['"`]message['"`]\s*\]/.test(line)) found.push(`${name}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});
