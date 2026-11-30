@@ -65,26 +65,49 @@ const count = (value) => Number.isSafeInteger(value) && value >= 0;
 // ------------------------- which failures are "not sent" -------------------------
 
 // A failed purchase counts as "nothing was sent" only when the video command
-// failed with one of these sentences. Each is produced before the paid
+// failed with an error carrying one of these codes. The module that makes the
+// error sets the code beside its sentence, and each is thrown before the paid
 // request is dispatched:
 //
-//   sign-in      src/video/workspace.js, from the Krea helper's own word that
-//                there is no usable sign-in; the helper has no token then.
-//   refused      src/video/workspace.js, from the helper's refusal. The helper
-//                (src/krea-helper/mcp.js) refuses only before the paid call:
-//                price above the cap, balance, schema. Every failure of the
-//                paid call itself is reported as unknown there.
-//   bad-request  the command, the catalog and the transport turning down the
-//                model, route, resolution, prompt or key before any request.
-//   over-cap     src/video/command.js, the published price against the cap.
-//   no-key       src/video/keys.js: no key, or a saved key that cannot be read.
+//   sign-in      KREA_LOGIN_REQUIRED, src/video/workspace.js, the Krea
+//                helper's own word that there is no usable sign-in; the
+//                helper has no token then.
+//   refused      KREA_REFUSED, src/video/workspace.js, the helper's refusal.
+//                The helper (src/krea-helper/mcp.js) refuses only before the
+//                paid call: price above the cap, balance, schema. Every
+//                failure of the paid call itself is KREA_UNCERTAIN there.
+//   bad-request  the command, the catalog, the settings, the keys and the
+//                transport turning down the model, route, resolution, prompt
+//                or key before any request.
+//   over-cap     VIDEO_OVER_CAP, src/video/command.js, the published price
+//                against the cap.
+//   no-key       VIDEO_NO_KEY, src/video/keys.js: no key, or a saved key that
+//                cannot be read.
 //
-// The list is closed. Any other failure, including one that happens to be
-// harmless, is an unknown outcome: saying "not sent" wrongly could let a clip
-// be bought twice, saying "unknown" wrongly only asks the user to look.
-// test/video-picker-child.test.js produces each sentence with the real module
-// that owns it, so a sentence reworded there fails that test.
-const NOT_SENT = [
+// The list is closed. A code decides: an error that has a code (any value
+// other than undefined) is "not sent" only for a code of the list, whatever
+// its words say, so a sentence reworded at its source cannot move it into
+// "not sent" or out of it. Any other failure, including one that happens to
+// be harmless, is an unknown outcome: saying "not sent" wrongly could let a
+// clip be bought twice, saying "unknown" wrongly only asks the user to look.
+const NOT_SENT = new Map([
+  ['KREA_LOGIN_REQUIRED', 'sign-in'],
+  ['KREA_REFUSED', 'refused'],
+  ['KREA_BAD_REQUEST', 'bad-request'],
+  ['VIDEO_UNKNOWN_MODEL', 'bad-request'],
+  ['VIDEO_UNSUPPORTED_ROUTE', 'bad-request'],
+  ['VIDEO_UNSUPPORTED_RESOLUTION', 'bad-request'],
+  ['VIDEO_INVALID_ROUTE_OR_MODEL', 'bad-request'],
+  ['VIDEO_INVALID_PROMPT', 'bad-request'],
+  ['VIDEO_INVALID_CREDENTIAL', 'bad-request'],
+  ['VIDEO_OVER_CAP', 'over-cap'],
+  ['VIDEO_NO_KEY', 'no-key'],
+]);
+
+// The sentences of the same failures, as they were matched before the codes
+// (docs/work/0031-plugin-cleanup, ruling of 30 Nov 11:50). Read only by
+// legacyCode(), for an Error that carries no code at all.
+const LEGACY_NOT_SENT = [
   { reason: 'sign-in', starts: ['Krea workspace sign-in required.'] },
   { reason: 'refused', starts: ['Krea refused the request'] },
   { reason: 'bad-request',
@@ -95,20 +118,36 @@ const NOT_SENT = [
   { reason: 'no-key', ends: ['No request sent.'] },
 ];
 
-// The reason code of a failure the video command threw, or null when it is
-// not on the list. Only a real Error with a text message can be on it.
-function reasonOf(error) {
+// The legacy fallback: the reason of an Error without a code, from its
+// message, by the old table and the old matching, unchanged; or null. The
+// only function in this file that reads an error's message.
+function legacyCode(error) {
   let message;
   try {
-    message = error instanceof Error ? error.message : undefined;
+    message = error.message;
   } catch {
     return null;
   }
   if (typeof message !== 'string' || !message) return null;
-  for (const { reason, starts = [], exact = [], ends = [] } of NOT_SENT) {
+  for (const { reason, starts = [], exact = [], ends = [] } of LEGACY_NOT_SENT) {
     if (exact.includes(message) || starts.some((text) => message.startsWith(text)) || ends.some((text) => message.endsWith(text))) return reason;
   }
   return null;
+}
+
+// The reason code of a failure the video command threw, or null when it is
+// not on the list. Only a real Error can be on it: by its code when it has
+// one, by legacyCode() when it has none.
+function reasonOf(error) {
+  if (!(error instanceof Error)) return null;
+  let code;
+  try {
+    code = error.code;
+  } catch {
+    return null;
+  }
+  if (code === undefined) return legacyCode(error);
+  return typeof code === 'string' && NOT_SENT.has(code) ? NOT_SENT.get(code) : null;
 }
 
 // --------------------------------- checked fields ---------------------------------
@@ -187,7 +226,7 @@ function quoteOf(result, route) {
 // The outcome of the one purchase attempt, from what `run` threw (an Error) or
 // from what it printed (the text, or the object it stands for):
 //   { state: 'submitted', jobId, status, [outputUrl], [reservedCredits], [chargedUsd] }
-//   { state: 'not-sent', reason }    only for the sentences listed above
+//   { state: 'not-sent', reason }    only for the codes listed above
 //   { state: 'unknown' }             everything else, including a result
 //                                    without a valid job id and status
 function outcomeOf(resultOrError) {

@@ -112,7 +112,7 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
   }
   if (route === 'krea' && durationSeconds !== undefined && durationSeconds !== 5) throw new Error('Krea supports only five-second clips here.');
   if (route === 'krea' && ['quote','submit','status'].includes(action)) {
-    if (!models.includes(model)) throw new Error('Unknown video model');
+    if (!models.includes(model)) throw Object.assign(new Error('Unknown video model'), {code:'VIDEO_UNKNOWN_MODEL'});
     const client = require('./workspace');
     // A resolution that is not an entry for this model on Krea is refused here, before the helper is started.
     const req = client.request(args, resolution);
@@ -152,8 +152,8 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
     const creditPlan = q.priceBasis === 'effective';
     if (args.length !== 7 || args[3] !== (creditPlan ? '--max-credits' : '--max-usd') || args[5] !== '--confirm-charge' || !args[6].trim() || args[6].startsWith('--')) throw new Error(help);
     if (creditPlan) {
-      if (!/^\d{1,6}$/.test(args[4]) || Number(args[4]) < q.credits) throw new Error('Insufficient credit budget; no job submitted.');
-    } else if (budgetMicros(args[4]) < q.usdMicros) throw new Error('The quote exceeds --max-usd; no job submitted.');
+      if (!/^\d{1,6}$/.test(args[4]) || Number(args[4]) < q.credits) throw Object.assign(new Error('Insufficient credit budget; no job submitted.'), {code:'VIDEO_OVER_CAP'});
+    } else if (budgetMicros(args[4]) < q.usdMicros) throw Object.assign(new Error('The quote exceeds --max-usd; no job submitted.'), {code:'VIDEO_OVER_CAP'});
   } else if (args.length !== 4) throw new Error(help);
   // The provider's environment variable when set, otherwise the saved key;
   // with neither, or a saved key that cannot be read, this throws and nothing is sent.

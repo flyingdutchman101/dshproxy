@@ -56,7 +56,7 @@ function providerOf(route) {
   if (typeof route === 'string') {
     for (const [provider, entry] of PROVIDERS) if (entry.routes.includes(route)) return provider;
   }
-  throw new Error('Unsupported video route for a provider key.');
+  throw Object.assign(new Error('Unsupported video route for a provider key.'), { code: 'VIDEO_UNSUPPORTED_ROUTE' });
 }
 
 function present(value) {
@@ -209,9 +209,9 @@ async function resolve(home, route, { env = process.env, loadMasterKey = secrets
   const { variable } = PROVIDERS.get(provider);
   if (present(env[variable])) return env[variable];
   const entries = load(dir);
-  if (!entries.has(provider)) throw new Error(`Set ${variable}, or save a key with \`dshproxy video key set ${provider}\`. No request sent.`);
+  if (!entries.has(provider)) throw Object.assign(new Error(`Set ${variable}, or save a key with \`dshproxy video key set ${provider}\`. No request sent.`), { code: 'VIDEO_NO_KEY' });
   const key = reveal(await unlock(dir, loadMasterKey), entries.get(provider));
-  if (key === null) throw new Error(`The saved ${provider} key cannot be read. Enter it again with \`dshproxy video key set ${provider}\`, or set ${variable}. No request sent.`);
+  if (key === null) throw Object.assign(new Error(`The saved ${provider} key cannot be read. Enter it again with \`dshproxy video key set ${provider}\`, or set ${variable}. No request sent.`), { code: 'VIDEO_NO_KEY' });
   return key;
 }
 

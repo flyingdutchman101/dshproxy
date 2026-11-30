@@ -64,12 +64,12 @@ function outputLink(value, key) {
 }
 async function request(isSubmit, {route, modelId, resolution, jobId, prompt, durationSeconds, image, audio, key, fetchImpl = fetch}) {
   const entry = clip(route, modelId, resolution);
-  if (!entry) throw new Error('Invalid video route or model');
+  if (!entry) throw Object.assign(new Error('Invalid video route or model'), {code: 'VIDEO_INVALID_ROUTE_OR_MODEL'});
   const provider = providers.get(route);
-  if (typeof key !== 'string' || !key || key.length > 4096 || /[^\x21-\x7e]/.test(key)) throw new Error('Invalid video provider credential');
+  if (typeof key !== 'string' || !key || key.length > 4096 || /[^\x21-\x7e]/.test(key)) throw Object.assign(new Error('Invalid video provider credential'), {code: 'VIDEO_INVALID_CREDENTIAL'});
   if (isSubmit && route === 'yotta' && (image !== undefined || audio !== undefined || (durationSeconds !== undefined && durationSeconds !== 5))) throw new Error('Yotta supports only five-second text-only clips without audio.');
   const elevenBody = isSubmit && route === 'elevenlabs' ? require('./elevenlabs').body(entry, {prompt,durationSeconds,image,audio}) : undefined;
-  if (isSubmit ? !elevenBody && (typeof prompt !== 'string' || !prompt.trim()) : !validId(jobId) || jobId.includes(key)) throw new Error(isSubmit ? 'Invalid video prompt' : 'Invalid video job ID');
+  if (isSubmit ? !elevenBody && (typeof prompt !== 'string' || !prompt.trim()) : !validId(jobId) || jobId.includes(key)) throw isSubmit ? Object.assign(new Error('Invalid video prompt'), {code: 'VIDEO_INVALID_PROMPT'}) : new Error('Invalid video job ID');
   const init = {method: isSubmit ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: {Authorization: `Bearer ${key}`}};
   if (route === 'yotta') init.headers = {'X-API-KEY':key};
   if (route === 'elevenlabs') init.headers = {'xi-api-key':key};

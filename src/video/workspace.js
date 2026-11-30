@@ -24,7 +24,7 @@ function request(args, resolution) {
   if(action==='quote' && args.length===5 && flag==='--prompt' && validPrompt(value)) return {action,model,prompt:value,...named};
   if(action==='submit' && args.length===7 && flag==='--max-units' && /^\d{1,9}(?:\.\d{1,6})?$/.test(value) && Number(value)>0 && confirm==='--confirm-charge' && validPrompt(text)) return {action,model,prompt:text,maxUnits:Number(value),confirmCharge:true,...named};
   if(action==='status' && args.length===4 && idPattern.test(flag)) return {action,model,jobId:flag};
-  throw new Error(`Krea workspace OAuth requires explicit workspace parameters. ${help} No request sent.`);
+  throw Object.assign(new Error(`Krea workspace OAuth requires explicit workspace parameters. ${help} No request sent.`),{code:'KREA_BAD_REQUEST'});
 }
 function result(req,data) {
   if(req.action==='balance') {
@@ -60,9 +60,13 @@ async function invoke(req) {
     input:JSON.stringify(req)+'\n',read:['stdout','stderr'],text:'stream',maxBytes:65536,timeoutMs:90000});
   if(end.how==='spawn') throw end.error;
   // A helper that is given up is told to stop; one that answered is not.
-  const failed=sentence=>{end.stop();return new Error(sentence);};
+  // The error keeps the helper's own code beside the sentence: callers decide
+  // by the code, so rewording a sentence cannot change an outcome.
+  const failed=(sentence,code='KREA_UNCERTAIN')=>{end.stop();return Object.assign(new Error(sentence),{code});};
   if(end.how!=='close') throw failed(unknown);
-  if(end.code!==0){const msg=({'KREA_LOGIN_REQUIRED':'Krea workspace sign-in required. Run the dedicated helper login explicitly.','KREA_REFUSED':'Krea refused the request; the exact schema, budget, or workspace requirements were not met.'})[end.stderr.trim()];throw failed(typeof msg==='string'?msg:unknown);}
+  // The helper's code is its whole error output, matched exactly: anything
+  // else on that stream (a Node warning, say) leaves the outcome unknown.
+  if(end.code!==0){const code=end.stderr.trim();const msg=({'KREA_LOGIN_REQUIRED':'Krea workspace sign-in required. Run the dedicated helper login explicitly.','KREA_REFUSED':'Krea refused the request; the exact schema, budget, or workspace requirements were not met.'})[code];throw typeof msg==='string'?failed(msg,code):failed(unknown);}
   let data;
   try{data=JSON.parse(end.stdout);}catch{throw failed(unknown);}
   return data;

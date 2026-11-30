@@ -54,7 +54,7 @@ function priced(model, route) {
 // price ("published-estimate"), which does not show that the route works; the
 // workspace route has not even that ("unverified"). Nothing is called verified.
 function routes(model) {
-  if (!known(model)) throw new Error('Unknown video model');
+  if (!known(model)) throw Object.assign(new Error('Unknown video model'), { code: 'VIDEO_UNKNOWN_MODEL' });
   return routesFor(model)
     .map((route) => ({ route, compatibility: priced(model, route) ? 'published-estimate' : 'unverified' }));
 }
@@ -75,7 +75,7 @@ function entry(model, value) {
     if (key === 'enabled') {
       if (typeof given !== 'boolean') throw new Error(`"enabled" for video model ${model} must be true or false.`);
     } else if (key === 'route') {
-      if (given !== null && !routes(model).some((option) => option.route === given)) throw new Error(`Unsupported video route for ${model}`);
+      if (given !== null && !routes(model).some((option) => option.route === given)) throw Object.assign(new Error(`Unsupported video route for ${model}`), { code: 'VIDEO_UNSUPPORTED_ROUTE' });
     } else throw new Error(`The video setting for ${model} takes only "enabled" and "route".`);
     clean[key] = given;
   }
@@ -87,7 +87,7 @@ function changes(config) {
     throw new Error('A video settings change must be { models: { MODEL: { enabled, route } } }.');
   }
   return Object.keys(config.models).map((model) => {
-    if (!known(model)) throw new Error('Unknown video model');
+    if (!known(model)) throw Object.assign(new Error('Unknown video model'), { code: 'VIDEO_UNKNOWN_MODEL' });
     return [model, entry(model, config.models[model])];
   });
 }

@@ -132,12 +132,12 @@ catalog['kling-v3-standard'] = {name:'Kling v3 Standard', defaultRoute:'yotta', 
 const models = Object.freeze(Object.keys(catalog));
 
 function known(model) {
-  if (typeof model !== 'string' || !models.includes(model)) throw new Error('Unknown video model');
+  if (typeof model !== 'string' || !models.includes(model)) throw Object.assign(new Error('Unknown video model'), { code: 'VIDEO_UNKNOWN_MODEL' });
   return catalog[model];
 }
 function rowsOf(model, route) {
   const { routes } = known(model);
-  if (typeof route !== 'string' || !Object.hasOwn(routes, route)) throw new Error(`Unsupported video route for ${model}`);
+  if (typeof route !== 'string' || !Object.hasOwn(routes, route)) throw Object.assign(new Error(`Unsupported video route for ${model}`), { code: 'VIDEO_UNSUPPORTED_ROUTE' });
   return routes[route];
 }
 // The resolution a route runs when none is named: the model's own where the
@@ -157,8 +157,8 @@ function pick(model, route, resolution) {
   if (resolution === undefined) resolution = defaultOf(model, route);
   if (typeof resolution === 'string' && Object.hasOwn(rows, resolution)) return [resolution, rows[resolution]];
   const names = Object.keys(rows);
-  if (rows[names[0]].fixedTier) throw new Error(`${catalog[model].name} on ${PROVIDERS[route]} is a fixed tier (${names[0]}): it takes no resolution.`);
-  throw new Error(`Unsupported video resolution for ${model} on ${route}: that combination is not an entry. It exists at ${names.join(', ')}.`);
+  if (rows[names[0]].fixedTier) throw Object.assign(new Error(`${catalog[model].name} on ${PROVIDERS[route]} is a fixed tier (${names[0]}): it takes no resolution.`), { code: 'VIDEO_UNSUPPORTED_RESOLUTION' });
+  throw Object.assign(new Error(`Unsupported video resolution for ${model} on ${route}: that combination is not an entry. It exists at ${names.join(', ')}.`), { code: 'VIDEO_UNSUPPORTED_RESOLUTION' });
 }
 
 function describe(model, route, resolution, row) {
@@ -215,7 +215,7 @@ function entry(model, resolution, route) {
 function quote(model, route, resolution, durationSeconds) {
   const { defaultRoute } = known(model);
   if (route === undefined) route = defaultRoute;
-  if (route === WORKSPACE_ROUTE) throw new Error(`Unsupported video route for ${model}`);
+  if (route === WORKSPACE_ROUTE) throw Object.assign(new Error(`Unsupported video route for ${model}`), { code: 'VIDEO_UNSUPPORTED_ROUTE' });
   const [name, row] = pick(model, route, resolution);
   if (route === 'elevenlabs') {
     const result = describe(model, route, name, row);

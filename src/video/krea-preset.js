@@ -69,7 +69,7 @@ function parseQuote(value) {
   if (!record(value) || !fields.every(k => Object.hasOwn(value, k)) || jobMarkers.some(k => Object.hasOwn(value,k))
       || value.mode !== 'preflight' || ![value.compute_units,value.available_compute_units].every(v => Number.isFinite(v) && v >= 0)
       || typeof value.is_estimated !== 'boolean' || typeof value.affordable !== 'boolean') {
-    throw new Error('Invalid Krea preflight quote');
+    throw Object.assign(new Error('Invalid Krea preflight quote'), {code: 'KREA_INVALID_PREFLIGHT'});
   }
   return Object.fromEntries(fields.map(k => [k, value[k]]));
 }
