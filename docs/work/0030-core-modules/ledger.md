@@ -28,6 +28,8 @@ Next step: S4 (CLI split) on this worktree, rebased onto `main` (`b52aee4`, R3 m
 
 ## Rulings
 
+- Ruling (FIX1): F3 (the 'fallback' policy accepting a relative `SystemRoot`) is dropped — it would change a line of `test/p4-platform-paths.test.js` that the armed gate now protects, and the review found it unreachable from the checkout (the value comes from the worker's inherited environment). Defence in depth only; a candidate for later.
+
 - Ruling (review): when every rung of a lane belongs to a skipped account the gateway uses the whole ladder while status still says "skipped until …" — left; status tells what the breaker decided, the fallback is the gateway's.
 
 - Gate (30 Nov 11:24): `gate-r4` answered "needs a human" for one finding only: the `test/p1-async-worker.test.js` fixture line the user approved at 11:07 (above). All its checks were green. Following the gate's rule (an agreed change of an existing test belongs in a new contract), `gate-r4b.json` was armed on the tree with that change; it protects every test from there on. The structural test's red start is recorded in `gate-r4`'s baseline (30 Nov 10:58: structure red, suite red, syntax green).
