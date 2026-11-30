@@ -194,11 +194,16 @@ namespace DSHProxy
 
         // ---------- voice ----------
 
+        // The `voice` subcommands this app knows how to send.
+        private static readonly HashSet<string> VoiceOperations = new HashSet<string>(StringComparer.Ordinal) { "tts", "transcribe", "live", "change" };
+
         // The voice models of a `dshproxy voice list` answer, in Node's order:
-        // each its ID and its operation (tts, transcribe, change or live), the
-        // words the command line takes. Anything that is not that shape is
-        // refused as a whole (FormatException) rather than half shown; both
-        // values go on a command line, so they must be plain tokens.
+        // each its ID and its operation, the words the command line takes. The
+        // rule of the macOS app (DSHProxyKit/VoiceRequest.swift): a model Node
+        // marks as not supported, whose operation this app cannot send, or
+        // whose ID is not a plain token or already listed, is left out; one bad
+        // entry is skipped, not fatal. An answer that is not JSON, has no list
+        // or leaves no model is refused (FormatException).
         public static List<KeyValuePair<string, string>> VoiceModels(string json)
         {
             object parsed;
@@ -212,12 +217,23 @@ namespace DSHProxy
             foreach (var item in Json.Arr(list))
             {
                 var entry = item as Dictionary<string, object>;
-                var id = entry == null ? null : Json.Get(entry, "id") as string;
-                var operation = entry == null ? null : Json.Get(entry, "operation") as string;
-                if (!VideoSettings.IsName(id) || !VideoSettings.IsName(operation) || !seen.Add(id)) throw new FormatException("The answer lists a voice model without a usable, unique ID and operation.");
+                if (entry == null) continue;
+                var id = Json.Get(entry, "id") as string;
+                var operation = Json.Get(entry, "operation") as string;
+                if (!VideoSettings.IsName(id) || operation == null || !VoiceOperations.Contains(operation) || !Json.Bool(entry, "supported") || seen.Contains(id)) continue;
+                seen.Add(id);
                 models.Add(new KeyValuePair<string, string>(id, operation));
             }
+            if (models.Count == 0) throw new FormatException("The answer lists no voice model.");
             return models;
+        }
+
+        // Whether the Voice page shows its note on medical use for a model:
+        // when `medical` is one of the underscore-separated parts of its ID, as
+        // on macOS. Node's list has no field for it.
+        public static bool IsMedical(string id)
+        {
+            return Array.IndexOf((id ?? "").Split('_'), "medical") >= 0;
         }
     }
 }

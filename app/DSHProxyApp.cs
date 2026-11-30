@@ -882,6 +882,9 @@ namespace DSHProxy
         private bool fillingModels;
         private int failedPolls;
         private string accountsKey = "";
+        // The accounts of the last limits answer, drawn again when Node's
+        // thresholds arrive or change (ShowDisplay).
+        private ArrayList lastAccounts;
         private string modelsKey = "";
         private string keysKey = "";
         private string lanesKey = "";
@@ -2372,7 +2375,13 @@ namespace DSHProxy
             if (print == displayKey) return;
             displayKey = print;
             display = next;
+            // Limit cards already drawn from limits (not a gateway message in
+            // their place) are drawn again from the last answer, so their bars,
+            // reset lines and "lowest" take the new thresholds now rather than
+            // at the next minute. Limits still being read are drawn on arrival.
+            var redraw = accountsKey != "" && lastAccounts != null && limitsAt.HasValue && !loadingLimits;
             accountsKey = "";
+            if (redraw) ShowLimits(lastAccounts);
             modelsKey = "";
             if (kreaRow != null)
             {
@@ -2610,6 +2619,7 @@ namespace DSHProxy
 
         private void ShowLimits(ArrayList accounts)
         {
+            lastAccounts = accounts;
             SetText(limitsNote, "Limits updated " + Format.Ago(limitsAt.Value) + ". They refresh every minute.");
             // Rebuilt only when the data changed: rebuilding on a timer threw the
             // cards away and repainted the panel flat for a frame.
@@ -3593,13 +3603,15 @@ namespace DSHProxy
                     var operation = operations[id];
                     // Transcription takes no speaker; text to speech and voice changing do.
                     speaker.Enabled = operation != "transcribe" && operation != "live";
-                    status.Text = operation == "live" ? "Raw PCM16 little-endian mono 16 kHz input; 2 to 30 seconds. No speaker ID." : id.IndexOf("_medical", StringComparison.Ordinal) >= 0 ? "Medical use requires appropriate agreements / BAA for PHI. Provider retention defaults apply; no compliance guarantee." : "Nothing has been sent.";
+                    status.Text = operation == "live" ? "Raw PCM16 little-endian mono 16 kHz input; 2 to 30 seconds. No speaker ID." : DisplayContract.IsMedical(id) ? "Medical use requires appropriate agreements / BAA for PHI. Provider retention defaults apply; no compliance guarantee." : "Nothing has been sent.";
                 };
                 // `voice list` only reads Node's catalog: no key, no request, no
                 // configuration, so a preview window runs it too. A failed read
-                // is tried again the next time the page is shown.
+                // is tried again the next time the page is shown. A window that
+                // opens straight on this page shows it before it has a handle,
+                // so the list is also read once the window itself is shown.
                 var listed = false;
-                page.VisibleChanged += (s, e) => {
+                EventHandler load = (s, e) => {
                     if (!page.Visible || listed || !IsHandleCreated) return;
                     listed = true;
                     ThreadPool.QueueUserWorkItem(_ => {
@@ -3622,6 +3634,8 @@ namespace DSHProxy
                         })); } catch (InvalidOperationException) { }
                     });
                 };
+                page.VisibleChanged += load;
+                Shown += load;
                 submit.Click += (s, e) => {
                     if (voiceBusy) return;
                     if (VideoSynthetic) { status.Text = "Preview mode: nothing was sent."; return; }

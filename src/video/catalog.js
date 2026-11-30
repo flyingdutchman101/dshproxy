@@ -248,11 +248,13 @@ const ROUTE_LABELS = Object.freeze({ ...PROVIDERS, [WORKSPACE_ROUTE]: 'Krea work
 
 // For each route some model has: its label and the unit its entries bill in
 // (USD, plan_credits, workspace_compute_units, or unknown where Node has none).
-function routeInfo() {
+// A route whose entries bill in more than one unit is "unknown" too: one odd
+// catalog edit must not stop `status --json` from answering.
+function routeInfo(list = entries()) {
   const info = {};
-  for (const { route, unit } of entries()) {
-    if (info[route] && info[route].unit !== unit) throw new Error(`The video catalog bills ${route} in more than one unit`);
-    info[route] = { label: ROUTE_LABELS[route], unit };
+  for (const { route, unit } of list) {
+    const billed = info[route] && info[route].unit !== unit ? 'unknown' : unit;
+    info[route] = { label: ROUTE_LABELS[route], unit: billed };
   }
   // In the order the providers are listed above, whatever the catalog order.
   return Object.fromEntries(Object.keys(PROVIDERS).filter((route) => info[route]).map((route) => [route, info[route]]));

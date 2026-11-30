@@ -48,7 +48,7 @@ struct VoicePage: View {
                 }
                 if operation == "live" { Text("Live transcription input: raw PCM16 little-endian, mono, 16 kHz; 2 to 30 seconds. No speaker ID required.").foregroundStyle(.secondary) }
                 // Node's list has no field for this; the medical model is the one whose ID says so.
-                if model?.id.contains("medical") == true { Text("Medical use requires appropriate agreements, including a BAA for PHI. Provider retention defaults apply; this app makes no compliance guarantee.").foregroundStyle(.orange) }
+                if model?.isMedical == true { Text("Medical use requires appropriate agreements, including a BAA for PHI. Provider retention defaults apply; this app makes no compliance guarantee.").foregroundStyle(.orange) }
                 if model != nil && operation != "transcribe" && operation != "live" { TextField("Speaker / voice ID (not the model)", text: $speaker) }
                 HStack {
                     TextField(operation == "tts" ? "UTF-8 text file" : "Audio file", text: $input)

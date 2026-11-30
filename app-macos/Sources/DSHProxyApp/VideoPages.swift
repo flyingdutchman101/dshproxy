@@ -79,12 +79,18 @@ struct VideoAccountsPage: View {
                     .disabled(store.krea?.signedIn != true || store.videoBusy || store.kreaSignIn != nil)
                     .accessibilityLabel("Sign out of Krea\u{2026}")
             }
+            // The route's label and unit are Node's (display.video.routeInfo.krea, display.units); with no
+            // contract the row shows the route's key and the units sentence of any other route.
+            let display = store.display, route = KreaRow().id, label = display.routeLabel(route)
             Table([KreaRow()]) {
                 TableColumn("Service") { _ in
-                    HStack(spacing: 6) { LogoView(name: "krea", size: 18); Text("Krea workspace") + Text(" \u{B7} krea").foregroundColor(.secondary) }
+                    HStack(spacing: 6) {
+                        LogoView(name: route, size: 18)
+                        if label == route { Text(route) } else { Text(label) + Text(" \u{B7} \(route)").foregroundColor(.secondary) }
+                    }
                 }
                 .width(min: 190, ideal: 210)
-                TableColumn("Billed in") { _ in Text("workspace compute units") }.width(min: 175, ideal: 190)
+                TableColumn("Billed in") { _ in Text(display.units(route: route)) }.width(min: 175, ideal: 190)
                 TableColumn("Sign-in") { _ in Text("In your browser") }.width(min: 90, ideal: 110)
                 TableColumn("State") { _ in Text(store.kreaState).foregroundStyle(store.kreaTone.color) }.width(min: 160, ideal: 270)
             }

@@ -1508,6 +1508,11 @@ await check("Display contract: no display -> raw keys and codes, nothing coloure
     try expectEqual(some.map(\.id), ["a_1"], "only models this app can send")
 }
 
+await check("Voice: the medical note is for a model with medical as one underscore-separated part of its ID, as on Windows") {
+    let ids = ["scribe_v2_medical", "medical", "medical_v1", "scribe_v2_nonmedical", "scribe_medicalx", "scribe_v3"]
+    try expectEqual(ids.map { VoiceModel(id: $0, name: "", operation: "transcribe").isMedical }, [true, true, true, false, false, false], "medical IDs")
+}
+
 // MARK: - End
 
 for cleanup in cleanups.reversed() { cleanup() }

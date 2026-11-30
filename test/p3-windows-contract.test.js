@@ -166,3 +166,32 @@ foreach($bad in @('not json','{}','{"models":[{"id":"eleven_v4"}]}','{"models":[
   assert.equal(said.presets, presets.names().map(name => name + '=' + presets.get(name).label).join(','));
   for (const bad of ['not json', '{}', '{"models":[{"id":"eleven_v4"}]}', '{"models":[{"id":"--output","operation":"tts"}]}']) assert.equal(said['voicebad:' + bad], 'refused', bad);
 });
+
+test('the Windows voice list keeps what macOS keeps, and the medical note is keyed as on macOS', () => {
+  // C# is compiled and run only on Windows (app/build.ps1); there is nothing to call here.
+  if (process.platform !== 'win32') return;
+  // The rule of app-macos/Sources/DSHProxyKit/VoiceRequest.swift: a model Node marks as not
+  // supported, or whose operation the app cannot send, is left out; one bad entry is skipped.
+  const mixed = { models: [
+    { id: 'scribe_v9', name: 'Scribe v9', operation: 'transcribe', supported: false },
+    { id: 'eleven_v9', name: 'Eleven v9', operation: 'sing', supported: true },
+    'not an entry',
+    { id: 'eleven_v4', name: 'Eleven v4', operation: 'tts', supported: true },
+    { id: 'eleven_v5', operation: 'tts' },
+    { id: '--output', operation: 'tts', supported: true },
+    { id: 'scribe_v3', name: 'Scribe v3', operation: 'transcribe', supported: true },
+    { id: 'eleven_v4', name: 'Eleven v4 again', operation: 'change', supported: true }
+  ] };
+  const none = { models: [{ id: 'scribe_v9', operation: 'transcribe', supported: false }, { id: 'eleven_v9', operation: 'sing', supported: true }] };
+  const ids = ['scribe_v2_medical', 'medical', 'medical_v1', 'scribe_v2_nonmedical', 'scribe_medicalx', 'scribe_v3'];
+  const extra = String.raw`
+Say 'voicemixed' ((@(Call 'VoiceModels' @(${lit(JSON.stringify(mixed))})) | ForEach-Object { $_.Key+'='+$_.Value }) -join ',')
+try { [void](Call 'VoiceModels' @(${lit(JSON.stringify(none))})); Say 'voicenone' 'accepted' } catch { Say 'voicenone' 'refused' }
+foreach($id in @(${ids.map(lit).join(',')})){ Say ('medical:'+$id) ([string](Call 'IsMedical' @($id))) }
+`;
+  const said = answers(FILE, extra);
+  assert.equal(said.voicemixed, 'eleven_v4=tts,scribe_v3=transcribe');
+  // Nothing left to offer is still no list: the page says so and offers no model.
+  assert.equal(said.voicenone, 'refused');
+  assert.deepEqual(ids.map(id => said['medical:' + id]), ['True', 'True', 'True', 'False', 'False', 'False']);
+});

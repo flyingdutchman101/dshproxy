@@ -7,6 +7,9 @@ public struct VoiceModel: Equatable, Hashable, Identifiable {
     /// The `voice` subcommand that uses it: tts, transcribe, live or change.
     public var operation: String
     public init(id: String, name: String, operation: String) { self.id = id; self.name = name; self.operation = operation }
+    /// Whether the Voice page shows its note on medical use: `medical` is one of the underscore-separated
+    /// parts of the ID, as on Windows. Node's list has no field for it.
+    public var isMedical: Bool { id.split(separator: "_", omittingEmptySubsequences: false).contains("medical") }
 }
 
 /// The models come from `voice list`, in Node's order, so the app holds no list of its own.
