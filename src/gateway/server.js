@@ -124,11 +124,6 @@ function describeShape(parsed) {
   }
   return shape;
 }
-// Account-level circuit breaker: several models of one account answering 429 in
-// a row means the account is throttled, not the models.
-const ACCOUNT_STRIKE_WINDOW_MS = 45 * 1000;
-const ACCOUNT_STRIKE_LIMIT = 3;
-const ACCOUNT_COOLDOWN_MS = 60 * 1000;
 // A model the usage report shows as used up is asked again after this long at
 // most, so a limit that was raised or reset early is noticed.
 const QUOTA_RECHECK_MS = 60 * 60 * 1000;
@@ -190,32 +185,6 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     return Promise.race([asked, tooSlow]).finally(() => clearTimeout(timer));
   };
 
-  const accountStrikes = new Map();
-  const accountCoolingUntil = new Map();
-
-  const accountCooling = (model) => {
-    const account = accountOf(model);
-    if (!account) return false;
-    const until = accountCoolingUntil.get(account);
-    if (!until) return false;
-    if (until <= Date.now()) { accountCoolingUntil.delete(account); accountStrikes.delete(account); return false; }
-    return true;
-  };
-
-  const noteAccountStrike = (model) => {
-    const account = accountOf(model);
-    if (!account || accountCooling(model)) return;
-    const now = Date.now();
-    const strikes = accountStrikes.get(account) || new Map();
-    for (const [id, at] of strikes) if (now - at >= ACCOUNT_STRIKE_WINDOW_MS) strikes.delete(id);
-    strikes.set(model, now);
-    accountStrikes.set(account, strikes);
-    if (strikes.size >= ACCOUNT_STRIKE_LIMIT) {
-      accountCoolingUntil.set(account, now + ACCOUNT_COOLDOWN_MS);
-      accountStrikes.delete(account);
-      log(`account ${account} is rate-limiting: ${ACCOUNT_STRIKE_LIMIT} models answered 429, skipping it for ${ACCOUNT_COOLDOWN_MS / 1000}s`);
-    }
-  };
   const forward = (req, headers, body, track) => new Promise((resolvePromise, reject) => {
     const out = http.request({
       host: upstream.host,
@@ -346,7 +315,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     const forced = route.lane ? null : route.ladder[0];
     // Inside a lane, an account that is being rate-limited is skipped as a whole
     // instead of being walked model by model.
-    const laneRungs = route.lane ? route.ladder.filter((model) => !accountCooling(model)) : route.ladder;
+    const laneRungs = route.lane ? route.ladder.filter((model) => !failover.isAccountCooling(accountOf(model))) : route.ladder;
     const candidates = route.lane && laneRungs.length ? laneRungs : route.ladder;
     let rungs = failover.order(candidates);
     if (route.lane) rungs = spread(route.lane, rungs);
@@ -400,7 +369,8 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
       }
 
       const verdict = failover.report(model, code, upstreamRes.headers["retry-after"], text);
-      if (code === 429 && route.lane) noteAccountStrike(model);
+      const tripped = code === 429 && route.lane ? failover.strikeAccount(accountOf(model), model) : null;
+      if (tripped) log(`account ${accountOf(model)} is rate-limiting: ${tripped.strikes} models answered 429, skipping it for ${tripped.seconds}s`);
       // The provider gave no time with its 429: look the model up in the usage
       // report. A lane does not wait for the answer; it only makes the model
       // sit out longer than the ten-minute guess.
