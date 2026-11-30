@@ -1,6 +1,6 @@
 # Plan: R2 — Shared picker primitives
 
-Spec: [spec.md](spec.md). Mode: thorough (delegated). One writer at a time in this release: the slices are ordered, each starting from the one before, because all of them are paid-call code.
+Spec: [spec.md](spec.md). Mode: thorough (delegated). S0 and S1 ran one after the other. S2 and S3 run side by side from S1's commit, in two worktrees: they share no file.
 
 | Slice | Depends on | Production files | Closes |
 |---|---|---|---|

@@ -14,14 +14,14 @@
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
 | S0 verify | done | lead reran: 39 pins pass on the unchanged code (the implementer showed teeth: 88 of 89 single changes in a scratch copy turn a named test red, the 89th is D1's own change); `545f6c8` |
-| S1 verify | open | |
+| S1 verify | done | implementer stopped (Fable quota, 30 Nov 02:45) before its report; lead verified the work left in the worktree against the brief on 30 Nov 10:10: D1 tests red on the base sources ("the child was not told the keychain"), focus list 230 pass 0 fail 1 skipped, full suite: only `structure-pickers` red (lists `voice.js`, S2's), `check.js` OK, the module does not mention `krea-helper` |
 | S2 verify | open | |
 | S3 verify | open | |
 | Gate check, KitChecks | open | |
 | Reviews (fresh context; other model family) | open | |
 | PR, CI, merge | open | |
 
-Next step: collect S1 (teammate `p0-fix2`), then S2, then S3.
+Next step: collect S2 (worktree `r2-pickers`) and S3 (worktree `r2-s3-store`), both started from S1's commit; cherry-pick S3 onto `r2-pickers`; gate, KitChecks, reviews, PR.
 
 ## Slices
 
