@@ -123,40 +123,73 @@ async function offered(run) {
   }
 }
 
-// DSHProxy's own fixed sentences are recognised; any other text is dropped.
+// What a failed command means, from the code DSHProxy's video modules attach
+// to their errors. Any other code, or any other failure, gets the cautious
+// answer that ends each list.
+//
+// A submit failure counts as "nothing was sent" only for what DSHProxy reports
+// before its Krea helper dispatches the paid call: the helper reports a
+// missing sign-in or a refusal (price above the cap, balance, unsupported
+// preset) only before that call, and reports every failure after it as an
+// unknown outcome.
+const FAILURES = {
+  quote: [new Map([
+    ['VIDEO_UNKNOWN_MODEL', 'NOT_OFFERED'], ['VIDEO_UNSUPPORTED_ROUTE', 'NOT_OFFERED'],
+    ['KREA_LOGIN_REQUIRED', 'SIGN_IN_REQUIRED'], ['KREA_REFUSED', 'WORKSPACE_REFUSED'],
+    ['KREA_UNCERTAIN', 'WORKSPACE_UNVERIFIED'], ['KREA_INVALID_PREFLIGHT', 'WORKSPACE_UNVERIFIED'],
+    ['KREA_BAD_REQUEST', 'BAD_REQUEST'],
+  ]), 'FAILED'],
+  submit: [new Map([
+    ['KREA_LOGIN_REQUIRED', 'SIGN_IN_REQUIRED'], ['KREA_REFUSED', 'WORKSPACE_REFUSED'],
+    ['KREA_BAD_REQUEST', 'BAD_REQUEST'], ['VIDEO_UNKNOWN_MODEL', 'BAD_REQUEST'],
+  ]), 'SUBMIT_UNCERTAIN'],
+  status: [new Map([
+    ['KREA_LOGIN_REQUIRED', 'SIGN_IN_REQUIRED'],
+    ['KREA_BAD_REQUEST', 'BAD_REQUEST'], ['VIDEO_UNKNOWN_MODEL', 'BAD_REQUEST'],
+  ]), 'STATUS_UNVERIFIED'],
+};
+
+// DSHProxy's own fixed sentences, for an older checkout whose errors carry no code.
 const SIGN_IN = 'Krea workspace sign-in required.';
 const REFUSED = 'Krea refused the request';
 const SHAPE = 'Krea workspace OAuth requires explicit workspace parameters.';
 
-function quoteFailure(error) {
+// The runner's `root` can be an older DSHProxy checkout, whose errors carry
+// no code: they are read by these sentences, as before codes existed. Any
+// other text is dropped.
+function legacyCode(op, error) {
   const message = String(error?.message ?? '');
-  if (message === 'Unknown video model' || message.startsWith('Unsupported video route for ')) return 'NOT_OFFERED';
-  if (message.startsWith(SIGN_IN)) return 'SIGN_IN_REQUIRED';
-  if (message.startsWith(REFUSED)) return 'WORKSPACE_REFUSED';
-  if (message.startsWith('Krea helper did not return a verified result') || message === 'Invalid Krea preflight quote') return 'WORKSPACE_UNVERIFIED';
-  if (message.startsWith(SHAPE)) return 'BAD_REQUEST';
-  return 'FAILED';
-}
-
-// A submit failure counts as "nothing was sent" only for the sentences
-// DSHProxy produces before its Krea helper dispatches the paid call: the
-// helper reports a missing sign-in or a refusal (price above the cap, balance,
-// unsupported preset) only before that call, and reports every failure after
-// it as an unknown outcome. Any other failure, including one this file does
-// not recognise, is an unknown outcome.
-function submitFailure(error) {
-  const message = String(error?.message ?? '');
-  if (message.startsWith(SIGN_IN)) return 'SIGN_IN_REQUIRED';
-  if (message.startsWith(REFUSED)) return 'WORKSPACE_REFUSED';
-  if (message.startsWith(SHAPE) || message === 'Unknown video model') return 'BAD_REQUEST';
-  return 'SUBMIT_UNCERTAIN';
-}
-
-function statusFailure(error) {
-  const message = String(error?.message ?? '');
+  if (op === 'quote') {
+    if (message === 'Unknown video model' || message.startsWith('Unsupported video route for ')) return 'NOT_OFFERED';
+    if (message.startsWith(SIGN_IN)) return 'SIGN_IN_REQUIRED';
+    if (message.startsWith(REFUSED)) return 'WORKSPACE_REFUSED';
+    if (message.startsWith('Krea helper did not return a verified result') || message === 'Invalid Krea preflight quote') return 'WORKSPACE_UNVERIFIED';
+    if (message.startsWith(SHAPE)) return 'BAD_REQUEST';
+    return 'FAILED';
+  }
+  if (op === 'submit') {
+    if (message.startsWith(SIGN_IN)) return 'SIGN_IN_REQUIRED';
+    if (message.startsWith(REFUSED)) return 'WORKSPACE_REFUSED';
+    if (message.startsWith(SHAPE) || message === 'Unknown video model') return 'BAD_REQUEST';
+    return 'SUBMIT_UNCERTAIN';
+  }
   if (message.startsWith(SIGN_IN)) return 'SIGN_IN_REQUIRED';
   if (message.startsWith(SHAPE) || message === 'Unknown video model') return 'BAD_REQUEST';
   return 'STATUS_UNVERIFIED';
+}
+
+// An error that carries a code is decided by that code alone; only one
+// without a code is read by its words.
+function failure(op, error) {
+  let code;
+  try {
+    code = error?.code;
+  } catch {
+    code = null;
+  }
+  if (code === undefined) return legacyCode(op, error);
+  const [codes, cautious] = FAILURES[op];
+  return codes.get(code) ?? cautious;
 }
 
 // How the approval question names a clip that has no resolution.
@@ -204,7 +237,7 @@ async function main() {
     try {
       return await command(run, ['status', request.model, WORKSPACE_ROUTE, request.jobId]);
     } catch (error) {
-      throw new Refusal(statusFailure(error));
+      throw new Refusal(failure('status', error));
     }
   }
 
@@ -220,7 +253,7 @@ async function main() {
       const preset = workspacePreset(await command(run, ['quote', request.model]), request.model);
       return { ...(await command(run, ['quote', request.model, WORKSPACE_ROUTE, '--prompt', request.prompt])), preset };
     } catch (error) {
-      throw new Refusal(quoteFailure(error));
+      throw new Refusal(failure('quote', error));
     }
   }
 
@@ -229,7 +262,7 @@ async function main() {
   try {
     output = await execute(run, ['submit', request.model, WORKSPACE_ROUTE, '--max-units', request.cap, '--confirm-charge', request.prompt]);
   } catch (error) {
-    throw new Refusal(submitFailure(error));
+    throw new Refusal(failure('submit', error));
   }
   try {
     return parsed(output);

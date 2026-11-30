@@ -35,6 +35,18 @@ export const record = (value) => value !== null && typeof value === 'object' && 
 export const only = (value, keys) => record(value) && Object.keys(value).every((key) => keys.includes(key))
 const amount = (value, least) => typeof value === 'number' && Number.isFinite(value) && (least === 'positive' ? value > 0 : value >= 0)
 
+// The key of MESSAGES each error made here was worded from. It is kept beside
+// the error, not on it, so the error itself is what it always was.
+const WORDED = new WeakMap()
+function worded(code) {
+  const error = new Error(MESSAGES[code])
+  WORDED.set(error, code)
+  return error
+}
+// The key of MESSAGES an error was worded from, or undefined for an error
+// this file did not make.
+export const messageCode = (error) => WORDED.get(error)
+
 // Runs one read-only request and turns a failure into its fixed wording.
 export async function relay(call, request, signal) {
   try {
@@ -42,14 +54,14 @@ export async function relay(call, request, signal) {
   } catch (error) {
     if (error instanceof BridgeError) {
       const code = error.code === 'TIMEOUT' && request.route === WORKSPACE_ROUTE ? 'TIMEOUT_AFTER_SEND' : error.code
-      throw new Error(MESSAGES[code] ?? MESSAGES.FAILED)
+      throw worded(Object.hasOwn(MESSAGES, code) ? code : 'FAILED')
     }
     throw error
   }
 }
 
 function unverified() {
-  return new Error(MESSAGES.WORKSPACE_UNVERIFIED)
+  return worded('WORKSPACE_UNVERIFIED')
 }
 
 // The form of a resolution's name in DSHProxy's catalog, the one its command

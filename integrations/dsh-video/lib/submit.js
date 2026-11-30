@@ -3,7 +3,7 @@
 // that exact job in a question this file writes from a fresh quote; nothing
 // the agent passes can stand in for that answer.
 import { BridgeError } from './bridge.js'
-import { MAX_PROMPT_BYTES, MESSAGES, MODEL, ROUTE, WORKSPACE_ROUTE, flag, only, preflight, record, relay, render, text } from './tools.js'
+import { MAX_PROMPT_BYTES, MESSAGES, MODEL, ROUTE, WORKSPACE_ROUTE, flag, messageCode, only, preflight, record, relay, render, text } from './tools.js'
 
 const QUESTION_ID = 'dshproxy-video-submit'
 const APPROVE = 'Generate once'
@@ -199,8 +199,9 @@ export function createSubmitTools(call, { questions = () => undefined, now = () 
       quote = preflight(await relay(call, { op: 'quote', model, route, prompt }, signal), model)
     } catch (error) {
       if (error?.name === 'AbortError') throw cancelled()
-      const fixed = Object.values(MESSAGES).includes(error?.message) ? error.message : MESSAGES.FAILED
-      throw new Error(`${fixed} Nothing was submitted.`)
+      // Only the fixed wording the quote's own failure was given is repeated.
+      const code = messageCode(error)
+      throw new Error(`${code === undefined ? MESSAGES.FAILED : MESSAGES[code]} Nothing was submitted.`)
     }
     if (!quote.affordable) throw new Error(REFUSALS.UNAFFORDABLE)
     const cap = exactCap(quote.amount)
