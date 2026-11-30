@@ -78,7 +78,7 @@ struct AccountCard: View {
             }
             if !a.windows.isEmpty {
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
-                    ForEach(a.windows) { LimitRow(window: $0, now: store.now) }
+                    ForEach(a.windows) { LimitRow(window: $0, now: store.now, display: store.display) }
                 }
                 .padding(.leading, 38)
             }
@@ -427,11 +427,11 @@ struct ModelsPage: View {
             .width(44)
             TableColumn("Model") { m in
                 Text(m.id).fontWeight(m.highlighted ? .bold : .regular).foregroundStyle(m.tone.color)
-                    .help(m.tooltip)
+                    .help(m.tooltip(store.display))
             }
             .width(min: 140, ideal: 160)
             TableColumn("Service") { m in
-                ModelServiceCell(logo: m.account, label: m.serviceLabel)
+                ModelServiceCell(logo: m.account, label: m.serviceLabel(store.display))
             }
             .width(min: 54, ideal: 90)
             TableColumn("Context") { m in Text(m.contextText).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing) }
@@ -440,7 +440,7 @@ struct ModelsPage: View {
                 .width(min: 46, ideal: 52)
             TableColumn("Reasoning") { m in Text(m.reasoningText).foregroundStyle(.secondary) }
                 .width(min: 70, ideal: 100)
-            TableColumn("Status") { m in Text(m.statusText).foregroundStyle(m.tone.color) }
+            TableColumn("Status") { m in Text(m.statusText(store.display)).foregroundStyle(m.tone.color) }
                 .width(min: 205, ideal: 215)
         }
         .accessibilityLabel("Models")

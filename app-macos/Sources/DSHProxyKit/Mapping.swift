@@ -36,6 +36,8 @@ public struct FullStatus: Equatable {
     public var catalogCheckedAt: Date?
     public var suggestions: [Suggestion]
     public var profiles: [HarnessProfile]
+    /// How Node's keys and codes read (DisplayContract.swift); `.none` from a checkout that sends none.
+    public var display: DisplayContract
 }
 
 public struct BackendUpdate: Equatable {

@@ -94,7 +94,8 @@ extension LimitLevel {
     }
 }
 
-func levelColor(_ left: Double) -> Color { LimitLevel(left: left).color }
+/// The colour of a limit with `left` per cent left, at Node's thresholds.
+func levelColor(_ left: Double, _ display: DisplayContract) -> Color { display.level(left: left).color }
 
 /// The provider and company logos of the Windows app (app/logos/*.png, LobeHub Icons, MIT), read from the
 /// DSHProxy folder the app was built in. A letter badge stands in when a logo is not there.

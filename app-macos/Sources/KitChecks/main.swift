@@ -59,6 +59,32 @@ func write(_ text: String, to url: URL, executable: Bool = false) throws {
     if executable { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path) }
 }
 
+// The display contract exactly as Node produces it (test/fixtures/display-contract*.json, written by
+// scripts/display-contract.js): the Swift side is checked against Node's own answer, not a hand-written copy.
+let checkoutFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+func contractFixture(_ name: String = "display-contract.json") throws -> [String: Any] {
+    let url = checkoutFolder.appendingPathComponent("test/fixtures/\(name)")
+    guard let data = fm.contents(atPath: url.path), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+        throw CheckFailure(description: "cannot read \(url.path)")
+    }
+    return object
+}
+
+/// A part of a fixture as the JSON text a command prints.
+func jsonText(_ value: Any?) throws -> String {
+    guard let value else { throw CheckFailure(description: "fixture part missing") }
+    return String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+}
+
+/// `display`, read the way the app reads it: through `status --json`.
+func contractDisplay(_ name: String = "display-contract.json") throws -> DisplayContract {
+    guard let display = try contractFixture(name)["display"], let status = FullStatus.parse(try jsonText(["display": display])) else {
+        throw CheckFailure(description: "status with the fixture's display did not parse")
+    }
+    return status.display
+}
+
 // MARK: - 1. Locations.find
 
 let missingCheckout = "DSHProxy.app does not know where the DSHProxy folder is. Build it again with app-macos/build.sh in that folder."
@@ -69,16 +95,17 @@ func findError(_ body: () throws -> Locations) -> String? {
 }
 
 await check("API catalog: readiness, custom providers, regions, warnings and search") {
+    let shown = try contractDisplay()
     let statuses = ["ready", "needsKey", "otherRegion", "catalogOnly"]
     let catalog = try APICatalog.parse(["models": statuses.map {
         ["id": "synthetic-\($0)", "provider": "custom-example", "status": $0, "regions": ["eu"]] as [String: Any]
     }, "warnings": ["Synthetic refresh warning"]])
     try expectEqual(catalog.models.map { $0.status.rawValue }, statuses, "exact readiness")
     let routed = try APICatalog.parse(["models": ["openrouter/moonshotai/kimi", "qwen/glm-5.3", "custom/model"].map { ["id": $0, "provider": String($0.split(separator: "/")[0]), "status": "ready", "regions": []] as [String: Any] }, "warnings": []])
-    try expect(routed.models[0].matches("Moonshot AI") && routed.models[1].matches("Z.ai"), "search attributed publishers")
+    try expect(routed.models[0].matches("Moonshot AI", shown) && routed.models[1].matches("Z.ai", shown), "search attributed publishers")
     try expectEqual(catalog.warnings, ["Synthetic refresh warning"], "warnings")
-    try expect(catalog.models.allSatisfy { $0.matches("CUSTOM") && $0.matches("eu") && !$0.matches("absent") }, "search includes custom providers and regions")
-    try expectEqual(catalog.models.last?.status.guidance, "Catalog only — not currently available to route", "catalog-only guidance")
+    try expect(catalog.models.allSatisfy { $0.matches("CUSTOM", shown) && $0.matches("eu", shown) && !$0.matches("absent", shown) }, "search includes custom providers and regions")
+    try expectEqual(catalog.models.last?.status.guidance(shown), "Catalog only — not currently available to route", "catalog-only guidance")
     do {
         _ = try APICatalog.parse(["models": [["id": "x", "provider": "x", "status": "unknown", "regions": []]], "warnings": []])
         throw CheckFailure(description: "Unknown readiness accepted")
@@ -717,7 +744,7 @@ await check("Mapping: status --json -> header detail line, update bar, footer da
     try expectEqual(noUpdate.updateText(timeZone: paris), nil, "no bar")
     try expectEqual(status.loginProviders.map(\.key), ["codex", "claude"], "login providers")
     try expectEqual(LoginProvider.defaults.map(\.label), ["Claude", "ChatGPT (Codex)", "Gemini (Antigravity)", "Kimi"], "default providers")
-    try expectEqual(LoginProvider(key: "claude", label: "Claude").details, "Claude Pro or Max. Opens claude.ai.", "tile text")
+    try expectEqual(LoginProvider(key: "claude", label: "Claude").details(try contractDisplay()), "Claude Pro or Max. Opens claude.ai.", "tile text")
     try expectEqual(FullStatus.parse("not json"), nil, "not JSON")
     try expectEqual(FullStatus.parse("[1]"), nil, "array")
 }
@@ -743,23 +770,24 @@ await check("Mapping: status --json -> API keys, lanes, routing, models, suggest
     try expectEqual(ChatModel.visible(status.models, showHidden: false).map(\.id), ["claude-opus-5-6", "claude-haiku-5-5", "gpt-6-luna"], "visible models")
     try expectEqual(ChatModel.visible(status.models, showHidden: true).map(\.id), ["claude-opus-5-6", "gemini-3-flash", "claude-haiku-5-5", "gpt-6-luna"], "with hidden models")
     let byID = Dictionary(uniqueKeysWithValues: status.models.map { ($0.id, $0) })
-    try expectEqual(["claude-opus-5-6", "claude-haiku-5-5", "gpt-6-luna", "gemini-3-flash"].map { byID[$0]!.statusText },
+    let shown = try contractDisplay()
+    try expectEqual(["claude-opus-5-6", "claude-haiku-5-5", "gpt-6-luna", "gemini-3-flash"].map { byID[$0]!.statusText(shown) },
                     ["NEW \u{B7} found automatically", "Offered", "Off (you switched it off)", "Hidden: older generation"], "status texts")
     var odd = byID["gemini-3-flash"]!
     odd.reason = "not in the catalog"
-    try expectEqual(odd.statusText, "Hidden: no details known", "not in the catalog")
+    try expectEqual(odd.statusText(shown), "Hidden: no details known", "not in the catalog")
     odd.reason = "retired"
-    try expectEqual(odd.statusText, "Hidden: no longer served", "retired")
+    try expectEqual(odd.statusText(shown), "Hidden: no longer served", "retired")
     odd.reason = "switched on"
-    try expectEqual(odd.statusText, "Offered (you switched it on)", "switched on")
+    try expectEqual(odd.statusText(shown), "Offered (you switched it on)", "switched on")
     try expectEqual(byID["claude-opus-5-6"]!.highlighted, true, "new and offered is highlighted")
     try expectEqual(byID["gpt-6-luna"]!.tone, .muted, "not offered is muted")
     try expectEqual(byID["claude-opus-5-6"]!.contextText, "1.5M", "context")
     try expectEqual(byID["claude-opus-5-6"]!.outputText, "128K", "output")
     try expectEqual(byID["claude-opus-5-6"]!.reasoningText, "low, high", "reasoning")
     try expectEqual(byID["claude-haiku-5-5"]!.reasoningText, "none", "no reasoning")
-    try expectEqual(["claude", "codex", "antigravity", "kimi"].map { a -> String in var m = odd; m.account = a; return m.serviceLabel }, ["Claude", "ChatGPT", "Gemini (Google)", "Kimi"], "service labels")
-    try expectEqual(byID["claude-opus-5-6"]!.tooltip, "Claude Opus 5.6  \u{B7}  Service: Claude", "tooltip")
+    try expectEqual(["claude", "codex", "antigravity", "kimi"].map { a -> String in var m = odd; m.account = a; return m.serviceLabel(shown) }, ["Claude", "ChatGPT", "Gemini (Google)", "Kimi"], "service labels")
+    try expectEqual(byID["claude-opus-5-6"]!.tooltip(shown), "Claude Opus 5.6  \u{B7}  Service: Claude", "tooltip")
     try expectEqual([1_000_000, 1_234_567, 200_000, 999, 0].map(Format.tokens), ["1M", "1.23M", "200K", "999", "0"], "tokens")
     try expectEqual(status.catalogNote(now: mappingNow, timeZone: paris), "Last checked 42 min ago.", "catalog note")
     var unreachable = status
@@ -838,7 +866,8 @@ await check("Mapping: GET limits -> cards (plan, chips, buttons, notes, resets),
     try expectEqual(Format.reset(nil, now: mappingNow, timeZone: paris), "reset time not reported", "no reset time")
     try expectEqual(Format.reset(mappingNow.addingTimeInterval(40.2 * 60), now: mappingNow, timeZone: paris), "resets in 41 min (today 10:40)", "minutes round up")
     try expectEqual(Format.reset(mappingNow.addingTimeInterval(-5), now: mappingNow, timeZone: paris), "resets in now (today 09:59)", "past")
-    try expectEqual([63.6, 30, 29.9, 10, 9.99].map(LimitLevel.init(left:)), [.ok, .ok, .low, .low, .critical], "levels")
+    let shown = try contractDisplay()
+    try expectEqual([63.6, 30, 29.9, 10, 9.99].map { shown.level(left: $0) }, [.ok, .ok, .low, .low, .critical], "levels")
     try expectEqual(report.lowest, LowestLimit(text: "Lowest limit: Claude Weekly, 8% left", left: 7.5), "lowest")
     try expectEqual(LimitsReport.parse(try jsonObject(#"{"fetchedAt":null,"accounts":[]}"#)).lowest, nil, "no accounts, no lowest")
     try expectEqual(Format.ago(mappingNow.addingTimeInterval(-30), now: mappingNow, timeZone: paris), "just now", "ago, seconds")
@@ -1170,17 +1199,21 @@ await check("Provider picker: strict independent boolean state and voice entry i
 }
 
 await check("Voice: separate speaker, file and WebSocket arguments, explicit approval") {
-    try expectEqual(VoiceRequest.models.count, 8, "all choices")
-    try expectEqual(VoiceRequest.arguments(model: "eleven_v4", speaker: "speaker123", input: "/tmp/input.txt", output: "/tmp/output.mp3"), ["voice", "tts", "eleven_v4", "--voice", "speaker123", "--text-file", "/tmp/input.txt", "--output", "/tmp/output.mp3", "--confirm-charge"], "speaker separate from model")
-    try expectEqual(VoiceRequest.arguments(model: "scribe_v3", speaker: "", input: "/tmp/input.wav", output: "/tmp/output.json"), ["voice", "transcribe", "scribe_v3", "--input", "/tmp/input.wav", "--output", "/tmp/output.json", "--confirm-charge"], "transcription has no speaker")
-    try expectEqual(VoiceRequest.arguments(model: "eleven_v4_turbo", speaker: "speaker123", input: "/in", output: "/out"), ["voice", "tts", "eleven_v4_turbo", "--voice", "speaker123", "--text-file", "/in", "--output", "/out", "--confirm-charge"], "turbo TTS")
-    try expectEqual(VoiceRequest.arguments(model: "scribe_v3_live", speaker: "ignored", input: "/in", output: "/out"), ["voice", "live", "scribe_v3_live", "--input", "/in", "--output", "/out", "--confirm-charge"], "live has no speaker")
-    for model in ["unknown"] {
+    // The choices are `voice list`'s answer as Node prints it.
+    guard case .success(let listed) = VoiceModels.read(code: 0, stdout: try jsonText(try contractFixture()["voiceList"]), stderr: "") else { throw CheckFailure(description: "voice list did not parse") }
+    let byID = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0) })
+    func voice(_ id: String) throws -> VoiceModel { guard let model = byID[id] else { throw CheckFailure(description: "\(id) not listed") }; return model }
+    try expectEqual(listed.count, 8, "all choices")
+    try expectEqual(VoiceRequest.arguments(model: try voice("eleven_v4"), speaker: "speaker123", input: "/tmp/input.txt", output: "/tmp/output.mp3"), ["voice", "tts", "eleven_v4", "--voice", "speaker123", "--text-file", "/tmp/input.txt", "--output", "/tmp/output.mp3", "--confirm-charge"], "speaker separate from model")
+    try expectEqual(VoiceRequest.arguments(model: try voice("scribe_v3"), speaker: "", input: "/tmp/input.wav", output: "/tmp/output.json"), ["voice", "transcribe", "scribe_v3", "--input", "/tmp/input.wav", "--output", "/tmp/output.json", "--confirm-charge"], "transcription has no speaker")
+    try expectEqual(VoiceRequest.arguments(model: try voice("eleven_v4_turbo"), speaker: "speaker123", input: "/in", output: "/out"), ["voice", "tts", "eleven_v4_turbo", "--voice", "speaker123", "--text-file", "/in", "--output", "/out", "--confirm-charge"], "turbo TTS")
+    try expectEqual(VoiceRequest.arguments(model: try voice("scribe_v3_live"), speaker: "ignored", input: "/in", output: "/out"), ["voice", "live", "scribe_v3_live", "--input", "/in", "--output", "/out", "--confirm-charge"], "live has no speaker")
+    for model in [VoiceModel(id: "unknown", name: "", operation: "dub"), VoiceModel(id: "--evil", name: "", operation: "tts")] {
         try expectEqual(VoiceRequest.arguments(model: model, speaker: "speaker", input: "/in", output: "/out"), nil, "unsupported")
     }
-    try expectEqual(VoiceRequest.arguments(model: "eleven_v4", speaker: "", input: "/in", output: "/out"), nil, "missing speaker")
-    try expectEqual(VoiceRequest.arguments(model: "eleven_v4", speaker: "speaker", input: "--option", output: "/out"), nil, "input cannot become an option")
-    try expectEqual(VoiceRequest.arguments(model: "eleven_v4", speaker: "speaker", input: "/same", output: "/same"), nil, "cannot overwrite input")
+    try expectEqual(VoiceRequest.arguments(model: try voice("eleven_v4"), speaker: "", input: "/in", output: "/out"), nil, "missing speaker")
+    try expectEqual(VoiceRequest.arguments(model: try voice("eleven_v4"), speaker: "speaker", input: "--option", output: "/out"), nil, "input cannot become an option")
+    try expectEqual(VoiceRequest.arguments(model: try voice("eleven_v4"), speaker: "speaker", input: "/same", output: "/same"), nil, "cannot overwrite input")
 }
 
 await check("Mapping: video settings -> rows, routes, billed in; set arguments; refusals") {
@@ -1188,17 +1221,18 @@ await check("Mapping: video settings -> rows, routes, billed in; set arguments; 
     try expectEqual(models.map(\.id), ["wan-3.0", "minimax-h3", "seedance-2.0"], "ids")
     try expectEqual(models[1].routes, ["kovapi", "callirra", "krea"], "\"none\" is never a route")
     try expectEqual(models.map(\.hasRoute), [true, false, false], "has route")
-    try expectEqual(models.map(\.routeCell), ["Krea workspace \u{B7} krea", "Not configured", "Not allowed: gone"], "route cells")
-    try expectEqual(models.map(\.billedIn), ["workspace compute units", nil, nil], "billed in")
-    try expectEqual(["callirra", "kovapi", "videorouter-replicate", "odd"].map(VideoSettings.units), ["plan credits", "US dollars", "US dollars", "units not known to this app"], "units")
-    try expectEqual(VideoSettings.routeName("videorouter-replicate"), "VideoRouter (Replicate) \u{B7} videorouter-replicate", "route name")
-    try expectEqual(VideoSettings.routeLabel("elevenlabs"), "ElevenLabs", "shared voice/video provider")
-    try expectEqual(VideoSettings.routeLabel("yotta"), "Yotta Labs", "Yotta Labs provider label")
-    try expectEqual(VideoSettings.units("yotta"), "US dollars", "Yotta Labs billing units")
-    try expectEqual(VideoSettings.routeName("odd"), "odd", "unknown route name")
-    try expectEqual(VideoSettings.company("seedance-2.0").logo, "bytedance", "company logo")
-    try expectEqual(VideoSettings.company("minimax-h3").label, "MiniMax", "company")
-    try expectEqual(VideoSettings.company("other").label, "", "unknown company")
+    let shown = try contractDisplay()
+    try expectEqual(models.map { $0.routeCell(shown) }, ["Krea workspace \u{B7} krea", "Not configured", "Not allowed: gone"], "route cells")
+    try expectEqual(models.map { $0.billedIn(shown) }, ["workspace compute units", nil, nil], "billed in")
+    try expectEqual(["callirra", "kovapi", "videorouter-replicate", "odd"].map { shown.units(route: $0) }, ["plan credits", "US dollars", "US dollars", "units not known to this app"], "units")
+    try expectEqual(shown.routeName("videorouter-replicate"), "VideoRouter (Replicate) \u{B7} videorouter-replicate", "route name")
+    try expectEqual(shown.routeLabel("elevenlabs"), "ElevenLabs", "shared voice/video provider")
+    try expectEqual(shown.routeLabel("yotta"), "Yotta Labs", "Yotta Labs provider label")
+    try expectEqual(shown.units(route: "yotta"), "US dollars", "Yotta Labs billing units")
+    try expectEqual(shown.routeName("odd"), "odd", "unknown route name")
+    try expectEqual(shown.company(model: "seedance-2.0").map { VideoSettings.logo(company: $0) }, "bytedance", "company logo")
+    try expectEqual(shown.company(model: "minimax-h3"), "MiniMax", "company")
+    try expectEqual(shown.company(model: "other"), nil, "unknown company")
     try expectEqual(VideoSettings.setArguments(model: "wan-3.0", route: "krea", enabled: true), ["video", "settings", "set", "wan-3.0", "krea", "enabled"], "set")
     try expectEqual(VideoSettings.setArguments(model: "wan-3.0", route: "none", enabled: false), ["video", "settings", "set", "wan-3.0", "none", "disabled"], "switch off")
     try expectEqual(VideoSettings.setArguments(model: "wan-3.0", route: "none", enabled: true), nil, "enable without route")
@@ -1226,7 +1260,8 @@ await check("Mapping: video key list -> states (strict shape); set/remove answer
     guard case .success(let providers) = VideoKeys.parse(sampleVideoKeys) else { throw CheckFailure(description: "parse failed") }
     try expectEqual(providers.map(\.stateText), ["Saved", "Saved, cannot be read: enter it again \u{B7} also set in the environment", "Not saved"], "states")
     try expectEqual(providers.map(\.stateTone), [.normal, .warn, .muted], "tones")
-    try expectEqual(providers.map(\.units), ["US dollars", "US dollars", "plan credits"], "units")
+    let shown = try contractDisplay()
+    try expectEqual(providers.map { $0.units(shown) }, ["US dollars", "US dollars", "plan credits"], "units")
     func failure(_ text: String) -> String? { if case .failure(let error) = VideoKeys.parse(text) { return error.description }; return nil }
     try expectEqual(failure(#"{"providers":[{"provider":"kovapi","label":"KovAPI","variable":"KOVAPI_API_KEY","routes":[],"saved":true,"readable":true}]}"#),
                     "The answer does not say whether each video key is saved.", "missing field")
@@ -1354,6 +1389,123 @@ await check("Locations: release runtime follows the bundle, never falls back to 
     try expectEqual(found.checkout.path, runtime.path, "bundled route beats environment and recorded path")
     let missing = findError { try Locations.find(environment: env, recordedCheckout: other.path, bundledRuntime: base, homeDirectory: base) }
     try expectEqual(missing, "The bundled DSHProxy runtime is missing. Replace the app with a fresh release kit.", "no checkout fallback")
+}
+
+// MARK: - 8. The display contract (docs/work/0029-display-contracts/spec.md, V1-V5)
+
+/// One chat model, read from a status as the app reads it.
+func chatModel(account: String = "claude", reason: String = "known") throws -> ChatModel {
+    guard let model = FullStatus.parse(try jsonText(["modelList": [["id": "m", "account": account, "reason": reason, "offered": true]]]))?.models.first else {
+        throw CheckFailure(description: "no model read")
+    }
+    return model
+}
+
+/// Every value the app takes from `display`, read the app's way, for one fixture.
+func contractValues(_ shown: DisplayContract) throws -> [String] {
+    var model = try chatModel()
+    var values: [String] = []
+    for reason in ["new", "known", "switched on", "switched off", "older generation", "retired", "not a chat model", "not in the catalog"] {
+        model.reason = reason
+        values.append(model.statusText(shown))
+    }
+    for account in ["claude", "codex", "antigravity", "kimi"] {
+        model.account = account
+        values.append(model.serviceLabel(shown) + " / " + LoginProvider(key: account, label: "").details(shown))
+    }
+    return values
+}
+
+await check("Display contract: Node's fixture -> reasons, services, limit levels (V1), API catalog names (V2), video (V4), voice order (V5)") {
+    let fixture = try contractFixture()
+    let shown = try contractDisplay()
+    try expectEqual(try contractValues(shown), [
+        "NEW \u{B7} found automatically", "Offered", "Offered (you switched it on)", "Off (you switched it off)", "Hidden: older generation",
+        "Hidden: no longer served", "Hidden: not a chat model", "Hidden: no details known",
+        "Claude / Claude Pro or Max. Opens claude.ai.", "ChatGPT / ChatGPT Plus or Pro. Opens chatgpt.com.",
+        "Gemini (Google) / Google AI Pro or Ultra. Opens accounts.google.com.", "Kimi / Kimi Code. You type a short code on kimi.com."], "reasons and services")
+    var odd = try chatModel(account: "later", reason: "a code Node adds later")
+    try expectEqual(odd.statusText(shown), "a code Node adds later", "unknown reason shown raw")
+    try expectEqual(odd.serviceLabel(shown), "later", "unknown service shown raw")
+    odd.reason = "retired"
+    try expectEqual(odd.statusText(shown), "Hidden: no longer served", "retired")
+
+    // V1: amber when less than 30 % is left, red when less than 10 %; exactly 30.0 and 10.0 do not turn.
+    try expectEqual([9.9, 10.0, 29.9, 30.0].map { shown.level(left: $0) }, [.critical, .low, .low, .ok], "levels at the thresholds")
+    let windows = LimitsReport.parse(try jsonObject(#"{"accounts":[{"windows":[{"title":"A","leftPercent":9.9},{"title":"B","leftPercent":10},{"title":"C","leftPercent":29.9},{"title":"D","leftPercent":30}]}]}"#)).accounts[0].windows
+    try expectEqual(windows.map { $0.level(shown) }, [.critical, .low, .low, .ok], "the windows' levels")
+
+    // V2: Via (API) is Node's provider label; publishers and guidance are Node's too.
+    let rows = try APICatalog.parse(["models": [
+        ["id": "moonshot/kimi-k3", "provider": "moonshot", "status": "ready", "regions": []],
+        ["id": "zai/glm-5.3", "provider": "zai", "status": "needsKey", "regions": []],
+        ["id": "mistral/mistral-large", "provider": "mistral", "status": "otherRegion", "regions": []],
+        ["id": "openrouter/moonshotai/kimi-k3", "provider": "openrouter", "status": "catalogOnly", "regions": []],
+        ["id": "qwen/qwen4-max", "provider": "qwen", "status": "ready", "regions": []],
+        ["id": "gemini/gemini-4-pro", "provider": "gemini", "status": "ready", "regions": []],
+        ["id": "custom/thing", "provider": "custom", "status": "ready", "regions": []]] as [[String: Any]], "warnings": []])
+    try expectEqual(rows.models.map { $0.via(shown) }, ["Kimi API (Moonshot)", "GLM (Z.ai)", "Mistral (EU)", "OpenRouter", "Qwen Cloud", "Google Gemini API", "custom"], "provider names")
+    try expectEqual(rows.models.map { $0.publisher(shown) }, ["Moonshot AI", "Z.ai", "Mistral AI", "Moonshot AI", "Alibaba", "Google", nil], "publishers")
+    try expectEqual(rows.models.prefix(4).map { $0.status.guidance(shown) }, ["Ready — available with the current configuration", "Needs key — add an API key for this provider in API Keys",
+                                                                           "Other region — configure this provider for a listed region", "Catalog only — not currently available to route"], "guidance")
+    try expect(rows.models[0].matches("Kimi API", shown), "search finds Node's provider name")
+
+    // V4: the company only where Node names one; route labels and units from Node.
+    guard case .success(let video) = VideoSettings.parse(try jsonText(fixture["videoSettings"])) else { throw CheckFailure(description: "video settings did not parse") }
+    try expectEqual(video.map { shown.company(model: $0.id) ?? "\u{2014}" },
+                    ["ByteDance", "ByteDance", "MiniMax", "Alibaba", "Black Forest Labs", "ByteDance", "ByteDance", "\u{2014}", "\u{2014}", "Creatify", "\u{2014}"], "companies")
+    try expectEqual(["ByteDance", "Alibaba", "MiniMax", "Black Forest Labs"].map { VideoSettings.logo(company: $0) }, ["bytedance", "alibaba", "minimax", "blackforestlabs"], "logo names")
+    try expectEqual(video[0].routes.map { shown.routeLabel($0) }, ["VideoRouter", "KovAPI", "ElevenLabs", "Krea workspace"], "route labels")
+    try expectEqual(video[0].routes.map { shown.units(route: $0) }, ["US dollars", "US dollars", "units not known to this app", "workspace compute units"], "billed in")
+    try expectEqual(shown.units(route: "callirra"), "plan credits", "plan credits")
+
+    // V5: the voice models in Node's order, each with its operation from the list.
+    guard case .success(let voices) = VoiceModels.parse(try jsonText(fixture["voiceList"])) else { throw CheckFailure(description: "voice list did not parse") }
+    let nodeOrder = ((fixture["voiceList"] as? [String: Any])?["models"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+    try expectEqual(nodeOrder.count, 8, "the fixture's voice models")
+    try expectEqual(voices.map(\.id), nodeOrder, "Node's order")
+    try expectEqual(voices.map(\.operation), ["tts", "tts", "tts", "tts", "transcribe", "live", "transcribe", "change"], "operations")
+}
+
+await check("Display contract: the tolerant fixture (fields and a reason added later) decodes without failing") {
+    let fixture = try contractFixture("display-contract-tolerant.json")
+    let shown = try contractDisplay("display-contract-tolerant.json")
+    try expectEqual(try contractValues(shown), try contractValues(try contractDisplay()), "same values as the plain fixture")
+    try expectEqual(shown.reason("a reason added later"), "Hidden: a reason this reader does not know", "a reason Node added")
+    try expectEqual([shown.limits?.lowBelow, shown.limits?.criticalBelow], [30, 10], "limits")
+    try expectEqual(shown.routeLabel("krea"), "Krea workspace", "route with an added field")
+    try expectEqual(shown.company(model: "wan-3.0"), "Alibaba", "model with an added field")
+    try expectEqual(shown.apiProviders["moonshot"], "Kimi API (Moonshot)", "API catalog with an added field")
+    try expectEqual(shown.publishers["moonshot"], "Moonshot AI", "publishers with an added field")
+    guard case .success(let video) = VideoSettings.parse(try jsonText(fixture["videoSettings"])) else { throw CheckFailure(description: "video settings did not parse") }
+    try expectEqual(video.count, 11, "video settings with added fields")
+    guard case .success(let voices) = VoiceModels.parse(try jsonText(fixture["voiceList"])) else { throw CheckFailure(description: "voice list did not parse") }
+    try expectEqual(voices.count, 8, "voice list with added fields")
+}
+
+await check("Display contract: no display -> raw keys and codes, nothing coloured; voice list failure -> one sentence, no model") {
+    guard let status = FullStatus.parse(#"{"running":false,"modelList":[{"id":"m","account":"claude","reason":"older generation"}]}"#) else { throw CheckFailure(description: "parse gave nil") }
+    let shown = status.display
+    try expectEqual(shown, DisplayContract.none, "nothing read")
+    try expectEqual(status.models[0].statusText(shown), "older generation", "raw reason")
+    try expectEqual(status.models[0].serviceLabel(shown), "claude", "raw account")
+    try expectEqual(LoginProvider(key: "claude", label: "Claude").details(shown), "", "no tile line")
+    try expectEqual([5, 25].map { shown.level(left: $0) }, [.ok, .ok], "no thresholds, no colour")
+    try expectEqual(shown.routeName("krea"), "krea", "raw route")
+    try expectEqual(shown.units(route: "krea"), "units not known to this app", "units not known")
+    try expectEqual(shown.company(model: "wan-3.0"), nil, "no company")
+    let row = try APICatalog.parse(["models": [["id": "moonshot/kimi", "provider": "moonshot", "status": "ready", "regions": []]], "warnings": []]).models[0]
+    try expectEqual([row.via(shown), row.publisher(shown) ?? "", row.status.guidance(shown)], ["moonshot", "moonshot", "ready"], "raw API catalog keys")
+    // A `display` of the wrong shape is ignored, not a failed status.
+    try expectEqual(FullStatus.parse(#"{"display":{"reasons":["x"],"limits":{"lowBelow":"30"},"video":7}}"#)?.display, DisplayContract.none, "odd display")
+
+    guard case .failure(let why) = VoiceModels.read(code: 1, stdout: "", stderr: "DSHProxy: boom\n") else { throw CheckFailure(description: "a failed voice list gave models") }
+    try expectEqual(why.description, "boom", "the command's own line")
+    guard case .failure = VoiceModels.parse(#"{"models":[]}"#) else { throw CheckFailure(description: "an empty list gave models") }
+    guard case .failure = VoiceModels.parse("nope") else { throw CheckFailure(description: "not JSON gave models") }
+    try expectEqual(VoiceModels.unreadable, "DSHProxy could not list the voice models, so none is offered.", "the page's sentence")
+    guard case .success(let some) = VoiceModels.parse(#"{"models":[{"id":"a_1","operation":"tts","supported":true},{"id":"b","operation":"dub","supported":true},{"id":"c","operation":"tts","supported":false}]}"#) else { throw CheckFailure(description: "parse failed") }
+    try expectEqual(some.map(\.id), ["a_1"], "only models this app can send")
 }
 
 // MARK: - End

@@ -93,7 +93,7 @@ struct AddAccountSheet: View {
                             LogoView(name: p.key, size: 30)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.label).font(.headline)
-                                if !p.details.isEmpty { Text(p.details).font(.callout).foregroundStyle(.secondary) }
+                                if !p.details(store.display).isEmpty { Text(p.details(store.display)).font(.callout).foregroundStyle(.secondary) }
                             }
                             Spacer()
                             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -103,7 +103,7 @@ struct AddAccountSheet: View {
                     }
                     .buttonStyle(.bordered)
                     .accessibilityLabel("Sign in to \(p.label)")
-                    .accessibilityHint(p.details)
+                    .accessibilityHint(p.details(store.display))
                 }
             }
             HStack { Spacer(); Button("Cancel") { store.sheet = nil }.keyboardShortcut(.cancelAction) }
@@ -288,7 +288,7 @@ struct ResetSheet: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(account.windows.filter(\.reported)) { w in
-                    Text("Now: \(w.title) " + w.line(now: store.now)).foregroundColor(levelColor(w.leftPercent)).font(.callout)
+                    Text("Now: \(w.title) " + w.line(now: store.now)).foregroundColor(levelColor(w.leftPercent, store.display)).font(.callout)
                 }
             }
             if credits.credits.isEmpty {
@@ -441,7 +441,7 @@ struct RouteSheet: View {
             Picker("Charge \(model.id) to:", selection: $route) {
                 if !model.hasRoute { Text("Choose a route\u{2026}").tag("") }
                 ForEach(model.routes, id: \.self) { r in
-                    Text("\(VideoSettings.routeName(r)) \u{B7} billed in \(VideoSettings.units(r))").tag(r)
+                    Text("\(store.display.routeName(r)) \u{B7} billed in \(store.display.units(route: r))").tag(r)
                 }
             }
             .labelsHidden()

@@ -118,7 +118,7 @@ struct HeaderView: View {
 
     @ViewBuilder private var lowest: some View {
         if let low = store.lowestLimit {
-            Text(low.text).foregroundColor(levelColor(low.left))
+            Text(low.text).foregroundColor(levelColor(low.left, store.display))
         } else {
             Text(" ").accessibilityHidden(true)
         }

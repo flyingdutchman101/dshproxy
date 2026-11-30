@@ -18,41 +18,38 @@ public struct APICatalogModel: Decodable, Identifiable {
     public let maxTokens: Double?
     public let efforts: [String]?
 
+    /// Strict on purpose: a status this app does not know refuses the whole catalog.
     public enum Readiness: String, Decodable {
         case ready, needsKey, otherRegion, catalogOnly
-        public var guidance: String {
-            switch self {
-            case .ready: return "Ready — available with the current configuration"
-            case .needsKey: return "Needs key — add an API key for this provider in API Keys"
-            case .otherRegion: return "Other region — configure this provider for a listed region"
-            case .catalogOnly: return "Catalog only — not currently available to route"
-            }
-        }
+        /// Node's guidance sentence, or the status itself.
+        public func guidance(_ display: DisplayContract) -> String { display.guidance[rawValue] ?? rawValue }
     }
 
-    private static let names = ["deepseek": "DeepSeek", "moonshot": "Moonshot AI", "zai": "Z.ai", "qwen": "Qwen Cloud", "gemini": "Google Gemini API", "minimax": "MiniMax", "mistral": "Mistral AI", "openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "google": "Google", "alibaba": "Alibaba", "meta-llama": "Meta", "bytedance": "ByteDance"]
-    public var via: String { Self.names[provider] ?? provider }
+    /// The "Via (API)" column: Node's name for the provider, as the API keys page shows it.
+    public func via(_ display: DisplayContract) -> String { display.apiProviders[provider] ?? provider }
     private var upstreamID: String { id.hasPrefix(provider + "/") ? String(id.dropFirst(provider.count + 1)) : id }
     public var modelName: String {
         if provider == "openrouter", let slash = upstreamID.firstIndex(of: "/") { return String(upstreamID[upstreamID.index(after: slash)...]) }
         return upstreamID
     }
-    public var publisher: String? {
+    /// Who made the model. Which key to look up is this app's rule; the names are Node's.
+    public func publisher(_ display: DisplayContract) -> String? {
         var key = provider
         if provider == "openrouter" {
             guard let namespace = upstreamID.split(separator: "/", maxSplits: 1).first, upstreamID.contains("/") else { return nil }
-            key = ["moonshotai": "moonshot", "z-ai": "zai", "mistralai": "mistral", "qwen": "alibaba"][String(namespace)] ?? String(namespace)
-            return Self.names[key] ?? key
+            key = display.openRouterAliases[String(namespace)] ?? String(namespace)
+            return display.publishers[key] ?? key
         }
         if provider == "qwen" {
             if upstreamID.hasPrefix("glm-") { key = "zai" } else if upstreamID.hasPrefix("deepseek-") { key = "deepseek" } else if upstreamID.hasPrefix("qwen") { key = "alibaba" } else { return nil }
         }
         if provider == "gemini" { key = "google" }
-        return Self.names[key]
+        // Without names from Node (an older checkout) the key stands in, as for an unknown OpenRouter namespace.
+        return display.publishers.isEmpty ? key : display.publishers[key]
     }
 
-    public func matches(_ search: String) -> Bool {
-        search.isEmpty || ([id, provider, via, publisher ?? "", status.rawValue, status.guidance] + regions)
+    public func matches(_ search: String, _ display: DisplayContract) -> Bool {
+        search.isEmpty || ([id, provider, via(display), publisher(display) ?? "", status.rawValue, status.guidance(display)] + regions)
             .contains { $0.localizedCaseInsensitiveContains(search) }
     }
 }

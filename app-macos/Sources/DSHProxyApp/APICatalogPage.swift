@@ -24,24 +24,26 @@ struct APICatalogPage: View {
                 ForEach(Array(catalog.warnings.filter { !$0.hasPrefix("Discovery supports public OpenRouter chat metadata only;") }.enumerated()), id: \.offset) { _, warning in
                     Text("Warning: \(warning)").foregroundStyle(.orange).textSelection(.enabled)
                 }
-                let rows = catalog.models.filter { $0.matches(search) }
+                let display = store.display
+                let rows = catalog.models.filter { $0.matches(search, display) }
                 if rows.isEmpty { Text(search.isEmpty ? "No API models returned." : "No matching API models.") }
                 Table(rows) {
                     TableColumn("Model") { model in
                         Text(model.modelName).fontWeight(.medium).lineLimit(1).help(model.id)
                             .contextMenu { Button("Copy route ID") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(model.id, forType: .string) } }
                     }.width(min: 120, ideal: 220)
-                    TableColumn("Publisher") { model in Text(model.publisher ?? "Unknown").lineLimit(1) }.width(min: 65, ideal: 94)
+                    TableColumn("Publisher") { model in Text(model.publisher(display) ?? "Unknown").lineLimit(1) }.width(min: 65, ideal: 94)
                     TableColumn("Via (API)") { model in
-                        ModelServiceCell(logo: ["deepseek", "moonshot", "zai", "qwen", "gemini", "minimax", "mistral", "openrouter"].contains(model.provider) ? model.provider : nil, label: model.via)
-                            .help("Via \(model.via) · \(model.id)")
+                        // A logo for the API services Node names; the network symbol for any other.
+                        ModelServiceCell(logo: display.apiProviders[model.provider] != nil ? model.provider : nil, label: model.via(display))
+                            .help("Via \(model.via(display)) · \(model.id)")
                     }.width(min: 72, ideal: 100)
                     TableColumn("Context") { model in Text(model.contextWindow.map(Format.tokens) ?? "—").monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing) }.width(min: 46, ideal: 52)
                     TableColumn("Output") { model in Text(model.maxTokens.map(Format.tokens) ?? "—").monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing) }.width(min: 46, ideal: 52)
                     TableColumn("Reasoning") { model in Text(model.efforts.map { $0.isEmpty ? "none" : $0.joined(separator: ", ") } ?? "—").foregroundStyle(.secondary).lineLimit(1) }.width(min: 70, ideal: 100)
                     TableColumn("Status") { model in
-                        Text(model.status.guidance.components(separatedBy: " — ")[0]).lineLimit(1)
-                            .foregroundStyle(model.status == .ready ? Color.primary : Color.secondary).help(model.status.guidance)
+                        Text(model.status.guidance(display).components(separatedBy: " — ")[0]).lineLimit(1)
+                            .foregroundStyle(model.status == .ready ? Color.primary : Color.secondary).help(model.status.guidance(display))
                     }.width(min: 75, ideal: 90)
                     TableColumn("Regions") { model in
                         let regions = model.regions.joined(separator: ", ")

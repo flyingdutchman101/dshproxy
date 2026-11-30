@@ -218,7 +218,8 @@ extension FullStatus {
             catalogError: JSONValue.text(discovery["catalogError"]),
             catalogCheckedAt: JSONValue.date(discovery["fetchedAt"]),
             suggestions: suggestions,
-            profiles: profiles)
+            profiles: profiles,
+            display: DisplayContract.read(root["display"]))
     }
 
     /// The header's second line while the gateway runs (A:2126).
@@ -249,16 +250,8 @@ extension LoginProvider {
     public static let defaults = [LoginProvider(key: "claude", label: "Claude"), LoginProvider(key: "codex", label: "ChatGPT (Codex)"),
                                   LoginProvider(key: "antigravity", label: "Gemini (Antigravity)"), LoginProvider(key: "kimi", label: "Kimi")]
 
-    /// The sign-in tile's second line (A:607-612).
-    public var details: String {
-        switch key {
-        case "claude": return "Claude Pro or Max. Opens claude.ai."
-        case "codex": return "ChatGPT Plus or Pro. Opens chatgpt.com."
-        case "antigravity": return "Google AI Pro or Ultra. Opens accounts.google.com."
-        case "kimi": return "Kimi Code. You type a short code on kimi.com."
-        default: return ""
-        }
-    }
+    /// The sign-in tile's second line, as Node words it (A:607-612); "" when Node gives none.
+    public func details(_ display: DisplayContract) -> String { display.serviceDescription(key) }
 }
 
 extension KeyProvider {
@@ -309,36 +302,16 @@ extension Routing {
 }
 
 extension ChatModel {
-    /// A:2761-2771.
-    public var statusText: String {
-        switch reason {
-        case "new": return "NEW \u{B7} found automatically"
-        case "known": return "Offered"
-        case "switched on": return "Offered (you switched it on)"
-        case "switched off": return "Off (you switched it off)"
-        case "older generation": return "Hidden: older generation"
-        case "retired": return "Hidden: no longer served"
-        case "not a chat model": return "Hidden: not a chat model"
-        case "not in the catalog": return "Hidden: no details known"
-        default: return reason
-        }
-    }
+    /// Node's sentence for the reason, or the reason itself (A:2761-2771).
+    public func statusText(_ display: DisplayContract) -> String { display.reason(reason) }
 
-    /// A:2715-2718.
-    public var serviceLabel: String {
-        switch account {
-        case "claude": return "Claude"
-        case "codex": return "ChatGPT"
-        case "antigravity": return "Gemini (Google)"
-        case "kimi": return "Kimi"
-        default: return account
-        }
-    }
+    /// Node's name for the service, or the account key (A:2715-2718).
+    public func serviceLabel(_ display: DisplayContract) -> String { display.serviceName(account) }
 
     public var contextText: String { Format.tokens(contextWindow) }
     public var outputText: String { Format.tokens(maxTokens) }
     public var reasoningText: String { efforts.isEmpty ? "none" : efforts.joined(separator: ", ") }
-    public var tooltip: String { (name.isEmpty ? "" : name + "  \u{B7}  ") + "Service: " + serviceLabel }
+    public func tooltip(_ display: DisplayContract) -> String { (name.isEmpty ? "" : name + "  \u{B7}  ") + "Service: " + serviceLabel(display) }
     /// New and offered: brass and bold (A:2791).
     public var highlighted: Bool { reason == "new" && offered }
     public var tone: Tone { highlighted ? .accent : offered ? .normal : .muted }
@@ -428,13 +401,9 @@ public enum InFlight {
 
 // MARK: - `GET limits` (A:2293-2531)
 
-extension LimitLevel {
-    /// Amber below 30%, red below 10% (the note's wording; the prototype's accepted difference).
-    public init(left: Double) { self = left < 10 ? .critical : left < 30 ? .low : .ok }
-}
-
 extension LimitWindow {
-    public var level: LimitLevel { LimitLevel(left: leftPercent) }
+    /// Amber and red at Node's thresholds (DisplayContract.level).
+    public func level(_ display: DisplayContract) -> LimitLevel { display.level(left: leftPercent) }
 
     /// "64% left · resets in 2 h 12 min (today 12:12)" (A:2451).
     public func line(now: Date, timeZone: TimeZone = .current) -> String {

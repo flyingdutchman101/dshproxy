@@ -45,6 +45,7 @@ enum Render {
         if case .success(let models) = VideoSettings.parse(sampleVideo) { store.videoModels = models }
         store.videoStatus = ("Sample video settings: nothing was read.", .muted)
         if case .success(let keys) = VideoKeys.parse(sampleKeys) { store.videoKeys = keys }
+        if case .success(let voices) = VoiceModels.parse(sampleVoice) { store.voiceModels = voices }
         store.videoKeysStatus = ("Sample keys: nothing was read.", .muted)
         let krea = KreaStatus(signedIn: true, until: Date().addingTimeInterval(89 * 86400))
         store.krea = krea
@@ -142,8 +143,17 @@ enum Render {
               {"name":"scout","ladder":[{"model":"claude-haiku-5-5","available":true,"coolingUntil":null},{"model":"qwen/qwen3.8-flash","available":false,"coolingUntil":null}]}],
      "routing":{"active":{"name":"balanced","label":"Balanced"},"presets":[{"name":"performance","label":"Max performance","summary":"The strongest model each lane can reach."},{"name":"balanced","label":"Balanced","summary":"Strong models first with cheaper ones as failover. The working default."},{"name":"cheap","label":"Cheap production","summary":"Subscription quota first."}]},
      "models":["lane-main","lane-scout","gpt-6-astra"],
-     "deepseekHarness":{"profiles":[{"profile":"desktop","routes":[{"key":"dshproxy","baseURL":"http://127.0.0.1:8417/v1","models":12}],"current":true,"error":null},{"profile":"work","routes":[{"key":"dshproxy","baseURL":"http://127.0.0.1:9999/v1","models":3}],"current":false,"error":null}]}}
+     "deepseekHarness":{"profiles":[{"profile":"desktop","routes":[{"key":"dshproxy","baseURL":"http://127.0.0.1:8417/v1","models":12}],"current":true,"error":null},{"profile":"work","routes":[{"key":"dshproxy","baseURL":"http://127.0.0.1:9999/v1","models":3}],"current":false,"error":null}]},
+     "display":{"reasons":{"new":"NEW · found automatically","known":"Offered","switched off":"Off (you switched it off)"},
+      "services":{"claude":{"name":"Claude","description":"Claude Pro or Max. Opens claude.ai."},"codex":{"name":"ChatGPT","description":"ChatGPT Plus or Pro. Opens chatgpt.com."},
+                  "antigravity":{"name":"Gemini (Google)","description":"Google AI Pro or Ultra. Opens accounts.google.com."},"kimi":{"name":"Kimi","description":"Kimi Code. You type a short code on kimi.com."}},
+      "limits":{"lowBelow":30,"criticalBelow":10},
+      "units":{"USD":"US dollars","plan_credits":"plan credits","workspace_compute_units":"workspace compute units","unknown":"units not known to this app"},
+      "video":{"routeInfo":{"videorouter":{"label":"VideoRouter","unit":"USD"},"kovapi":{"label":"KovAPI","unit":"USD"},"callirra":{"label":"Callirra","unit":"plan_credits"},"krea":{"label":"Krea workspace","unit":"workspace_compute_units"}},
+               "models":{"wan-3.0":{"name":"Wan 3.0","company":"Alibaba"},"minimax-h3":{"name":"MiniMax H3","company":"MiniMax"},"seedance-2.0":{"name":"Seedance 2.0","company":"ByteDance"}}}}}
     """
+
+    static let sampleVoice = #"{"models":[{"id":"eleven_v4","name":"Eleven v4","operation":"tts","supported":true},{"id":"scribe_v3","name":"Scribe v3","operation":"transcribe","supported":true}]}"#
 
     static let sampleLimits = """
     {"fetchedAt":"2026-11-24T00:00:00Z","accounts":[

@@ -136,6 +136,9 @@ final class AppStore: ObservableObject {
     @Published var videoBusy = false
     @Published var videoKeys: [VideoKeyProvider]?
     @Published var videoKeysStatus: (text: String, tone: Tone)?
+    /// `voice list`'s models, nil until read; the sentence instead when they could not be read.
+    @Published var voiceModels: [VoiceModel]?
+    @Published var voiceModelsError: String?
     @Published var krea: KreaStatus?
     @Published var kreaState = "Not read yet"
     @Published var kreaTone: Tone = .muted
@@ -215,6 +218,8 @@ final class AppStore: ObservableObject {
     }
 
     var isRunning: Bool { gateway == .running }
+    /// How Node's keys and codes read, from the last status; raw keys until one has been read.
+    var display: DisplayContract { status?.display ?? .none }
     var home: URL? { kit?.locations.home }
     var ownAlive: Bool { kit?.gateway.ownPID != nil }
 

@@ -70,41 +70,10 @@ public enum VideoSettings {
         return line.count > 200 ? String(line.prefix(199)) + "\u{2026}" : line
     }
 
-    public static func routeLabel(_ route: String) -> String {
-        switch route {
-        case "krea": return "Krea workspace"
-        case "videorouter": return "VideoRouter"
-        case "videorouter-replicate": return "VideoRouter (Replicate)"
-        case "kovapi": return "KovAPI"
-        case "callirra": return "Callirra"
-        case "elevenlabs": return "ElevenLabs"
-        case "yotta": return "Yotta Labs"
-        default: return route
-        }
-    }
-
-    /// The label with the exact name that is saved.
-    public static func routeName(_ route: String) -> String {
-        let label = routeLabel(route)
-        return label == route ? route : label + " \u{B7} " + route
-    }
-
-    /// What a route bills in; the app never converts between them.
-    public static func units(_ route: String) -> String {
-        switch route {
-        case "krea": return "workspace compute units"
-        case "callirra": return "plan credits"
-        case "videorouter", "videorouter-replicate", "kovapi", "yotta": return "US dollars"
-        default: return "units not known to this app"
-        }
-    }
-
-    /// The company behind a model and its logo name (the company's mark, not the model's); "" when not known.
-    public static func company(_ model: String) -> (label: String, logo: String) {
-        if model == "wan-3.0" { return ("Alibaba", "alibaba") }
-        if model == "minimax-h3" { return ("MiniMax", "minimax") }
-        if model.hasPrefix("seedance-") { return ("ByteDance", "bytedance") }
-        return ("", "")
+    /// The logo name of a company Node names (the company's mark, not the model's): its name in lower case
+    /// without spaces, which is how app/logos names the files. The app shows a logo only where it has one.
+    public static func logo(company: String) -> String {
+        company.lowercased().filter { !$0.isWhitespace }
     }
 }
 
@@ -113,16 +82,16 @@ extension VideoModel {
     public var hasRoute: Bool { !route.isEmpty && routes.contains(route) }
 
     /// A:3439-3444.
-    public var routeCell: String {
+    public func routeCell(_ display: DisplayContract) -> String {
         if route.isEmpty { return "Not configured" }
         if !hasRoute { return "Not allowed: " + (route.count > 40 ? String(route.prefix(39)) + "\u{2026}" : route) }
-        return VideoSettings.routeName(route)
+        return display.routeName(route)
     }
 
     public var routeTone: Tone { route.isEmpty ? .warn : hasRoute ? .normal : .bad }
 
     /// nil: "Choose a billing route".
-    public var billedIn: String? { hasRoute ? VideoSettings.units(route) : nil }
+    public func billedIn(_ display: DisplayContract) -> String? { hasRoute ? display.units(route: route) : nil }
 }
 
 // MARK: - Video keys
@@ -229,7 +198,7 @@ extension VideoKeyProvider {
     }
 
     public var stateTone: Tone { !saved ? .muted : readable ? .normal : .warn }
-    public var units: String { VideoSettings.units(routes.first ?? "") }
+    public func units(_ display: DisplayContract) -> String { display.units(route: routes.first ?? "") }
 }
 
 // MARK: - DeepSeek Harness setup

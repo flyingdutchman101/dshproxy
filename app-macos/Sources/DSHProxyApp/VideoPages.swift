@@ -4,30 +4,41 @@
 import DSHProxyKit
 import SwiftUI
 
+/// The company Node names for a model, with its logo where the app has one (no letter badge stands in for a
+/// company without a logo file); "—" when Node names none.
 struct CompanyCell: View {
     let model: String
+    let display: DisplayContract
     var body: some View {
-        let company = VideoSettings.company(model)
-        if company.label.isEmpty { Text("\u{2014}").foregroundStyle(.secondary) }
-        else { HStack(spacing: 6) { LogoView(name: company.logo, size: 18); Text(company.label) } }
+        if let company = display.company(model: model) {
+            let logo = VideoSettings.logo(company: company)
+            HStack(spacing: 6) {
+                if Logos.image(logo) != nil || Logos.letters[logo] != nil { LogoView(name: logo, size: 18) }
+                Text(company)
+            }
+        } else {
+            Text("\u{2014}").foregroundStyle(.secondary)
+        }
     }
 }
 
 struct RouteCell: View {
     let model: VideoModel
+    let display: DisplayContract
     var body: some View {
         if model.hasRoute {
-            Text(VideoSettings.routeLabel(model.route)) + Text(" \u{B7} \(model.route)").foregroundColor(.secondary)
+            Text(display.routeLabel(model.route)) + Text(" \u{B7} \(model.route)").foregroundColor(.secondary)
         } else {
-            Text(model.routeCell).foregroundStyle(model.routeTone.color)
+            Text(model.routeCell(display)).foregroundStyle(model.routeTone.color)
         }
     }
 }
 
 struct BilledCell: View {
     let model: VideoModel
+    let display: DisplayContract
     var body: some View {
-        if let units = model.billedIn { Text(units) } else { Text("Choose a billing route").foregroundStyle(.orange) }
+        if let units = model.billedIn(display) { Text(units) } else { Text("Choose a billing route").foregroundStyle(.orange) }
     }
 }
 
@@ -109,7 +120,7 @@ struct VideoKeysPage: View {
                     TableColumn("Provider") { p in Text(p.label) }.width(min: 100, ideal: 120)
                     TableColumn("Environment variable") { p in Text(p.variable).font(.system(.callout, design: .monospaced)) }
                         .width(min: 150, ideal: 180)
-                    TableColumn("Billed in") { p in Text(p.units) }.width(min: 80, ideal: 110)
+                    TableColumn("Billed in") { p in Text(p.units(store.display)) }.width(min: 80, ideal: 110)
                     TableColumn("State") { p in Text(p.stateText).foregroundStyle(p.stateTone.color) }
                 }
                 .contextMenu(forSelectionType: String.self) { ids in
@@ -164,9 +175,9 @@ struct VideoLanesPage: View {
             } else {
                 Table(enabled, selection: $selection) {
                     TableColumn("Model") { m in Text(m.id) }.width(min: 110, ideal: 140)
-                    TableColumn("Company") { m in CompanyCell(model: m.id) }.width(min: 90, ideal: 110)
-                    TableColumn("Billing route") { m in RouteCell(model: m) }.width(min: 150, ideal: 210)
-                    TableColumn("Billed in") { m in BilledCell(model: m) }.width(min: 170, ideal: 200)
+                    TableColumn("Company") { m in CompanyCell(model: m.id, display: store.display) }.width(min: 90, ideal: 110)
+                    TableColumn("Billing route") { m in RouteCell(model: m, display: store.display) }.width(min: 150, ideal: 210)
+                    TableColumn("Billed in") { m in BilledCell(model: m, display: store.display) }.width(min: 170, ideal: 200)
                 }
                 .contextMenu(forSelectionType: String.self) { ids in
                     if let m = enabled.first(where: { $0.id == ids.first }) { Button("Change billing route\u{2026}") { Task { await store.chooseRoute(m, enable: m.enabled) } } }
@@ -213,10 +224,10 @@ struct VideoModelsPage: View {
                         }
                         .width(34)
                         TableColumn("Model") { m in Text(m.id) }.width(min: 110, ideal: 130)
-                        TableColumn("Company") { m in CompanyCell(model: m.id) }.width(min: 90, ideal: 100)
-                        TableColumn("Billing route") { m in RouteCell(model: m) }.width(min: 130, ideal: 180)
+                        TableColumn("Company") { m in CompanyCell(model: m.id, display: store.display) }.width(min: 90, ideal: 100)
+                        TableColumn("Billing route") { m in RouteCell(model: m, display: store.display) }.width(min: 130, ideal: 180)
                         TableColumn("Billed in") { m in
-                            if m.route.isEmpty { Text("\u{2014}").foregroundStyle(.secondary) } else { BilledCell(model: m) }
+                            if m.route.isEmpty { Text("\u{2014}").foregroundStyle(.secondary) } else { BilledCell(model: m, display: store.display) }
                         }
                         .width(min: 90, ideal: 170)
                         TableColumn("State") { m in

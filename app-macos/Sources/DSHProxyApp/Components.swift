@@ -86,6 +86,7 @@ struct AppMark: View {
 struct LimitRow: View {
     let window: LimitWindow
     let now: Date
+    let display: DisplayContract
     var body: some View {
         GridRow {
             Text(window.title)
@@ -96,10 +97,10 @@ struct LimitRow: View {
                 let left = window.leftPercent
                 Gauge(value: max(0, min(100, left)), in: 0...100) { EmptyView() }
                     .gaugeStyle(.linearCapacity)
-                    .tint(levelColor(left))
+                    .tint(levelColor(left, display))
                     .frame(minWidth: 120)
                 Text(window.line(now: now))
-                    .foregroundColor(levelColor(left))
+                    .foregroundColor(levelColor(left, display))
                     .font(.callout)
                     .lineLimit(1)
                     .frame(width: 330, alignment: .leading)
