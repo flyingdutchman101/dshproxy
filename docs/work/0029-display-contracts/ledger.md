@@ -13,19 +13,21 @@
 |---|---|---|
 | Scout | done | [scout.md](scout.md) |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
-| S1 verify | open | |
+| S1 verify | done | lead reran: 11 of 15 new tests red on the base (the 4 green are compatibility guards), 116 pass 0 fail after; KitChecks unchanged 49/49; `5fd7b33` |
 | S2 verify (CI only) | open | |
 | S3 verify | open | |
-| S4 verify | open | |
 | Gate check, KitChecks, app build | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
 
-Next step: dispatch S1.
+Next step: collect S2 (Windows, worktree `r3-s2-windows`) and S3 (macOS, worktree `r3-s3-mac`); push S2 early for Windows CI.
 
 ## Slices
 
 ## Rulings
+
+- Ruling: S3 and S4 of the plan are one slice (Kit and app together) — because the Kit's decoded contract and the pages that show it change together, and KitChecks covers both.
+- Ruling (S1): V4 names Black Forest Labs for Flux 3 and Creatify for Aurora (from their upstream IDs); Veo and Kling get none (the catalog does not say).
 
 - Ruling (30 Nov 10:20, raised by S1): the video metadata goes into `status --json` as `display.video`, not into `video settings` — because a frozen test compares the whole `video settings` answer — cost if wrong: none for the apps, which read `status --json` anyway; moving it later is one line plus that test.
 
