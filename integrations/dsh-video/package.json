@@ -2,7 +2,7 @@
   "name": "@local/dshproxy-video",
   "version": "0.1.0",
   "private": true,
-  "description": "DSHProxy integration for DeepSeek Harness: video tools and the account-scoped Antigravity CLI chat model picker.",
+  "description": "DSHProxy integration for DeepSeek Harness: four video tools, two Foreplay tools, the Antigravity CLI chat adapter and its /antigravity-setup command, and the optional Auto adapter. Turning the plugin off removes all of them.",
   "type": "module",
   "exports": {
     ".": "./index.js",

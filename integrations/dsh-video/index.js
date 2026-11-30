@@ -1,7 +1,12 @@
-// DeepSeek Harness Host plugin: offers DSHProxy's video models as agent tools.
+// DeepSeek Harness Host plugin for DSHProxy. It carries four video tools, two
+// Foreplay tools, the Antigravity CLI chat adapter with its setup command, and
+// the optional Auto adapter; turning the plugin off removes all of them.
 // video_options and video_quote never charge. video_submit starts one paid job
 // on the Krea workspace route after the user approved that job; video_status
-// looks one job up.
+// looks one job up. foreplay_search and foreplay_boards appear only when
+// Foreplay is turned on, and ask before every call that uses credits.
+// /antigravity-setup is a human command, not a tool. Auto registers only when
+// autoEnabled is set and the host supplies its native service.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,7 +19,7 @@ import { resolveSettings } from './lib/config.js'
 import { createSubmitTools } from './lib/submit.js'
 import { createTools } from './lib/tools.js'
 import { createForeplayTools } from './lib/foreplay.js'
-import { foreplayAllowed, foreplayHome } from './lib/foreplay-policy.js'
+import { foreplayAllowed, dshproxyHome } from './lib/foreplay-policy.js'
 
 export const name = 'dshproxy-video'
 export const inject = ['tools']
@@ -34,7 +39,7 @@ function hostFacts() {
 // supplies the service that asks the user.
 export function build(config, host = hostFacts(), deps = {}) {
   const settings = resolveSettings(config, host)
-  const home = foreplayHome(settings, host)
+  const home = dshproxyHome(settings, host)
   const allowed = () => foreplayAllowed(home, config?.foreplayEnabled === true)
   const call = createBridge(settings, deps)
   const tools = [...createTools(call), ...createSubmitTools(call, deps)]
@@ -73,10 +78,10 @@ export function apply(ctx, config) {
     })
   })
   ctx.inject?.(['commands'], scoped => {
-    scoped.effect(() => registerSetup(scoped, settings.root, foreplayHome(settings, facts)))
+    scoped.effect(() => registerSetup(scoped, settings.root, dshproxyHome(settings, facts)))
   })
   ctx.inject?.(['llm'], scoped => {
-    scoped.effect(() => registerAntigravity(scoped, settings.root, foreplayHome(settings, facts)))
+    scoped.effect(() => registerAntigravity(scoped, settings.root, dshproxyHome(settings, facts)))
   })
   ctx.effect(() => {
     const registered = []

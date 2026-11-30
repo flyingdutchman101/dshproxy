@@ -6,6 +6,8 @@ export function foreplayAllowed(home, fallback = false) {
   try { return JSON.parse(fs.readFileSync(path.join(home, 'foreplay-tools.json'), 'utf8')).enabled === true }
   catch (error) { return error.code === 'ENOENT' && fallback === true }
 }
-export function foreplayHome(settings, host) {
+// The DSHProxy data folder, which every part of the plugin shares. HOME comes
+// before USERPROFILE, unlike the gateway on Windows; recorded, not changed.
+export function dshproxyHome(settings, host) {
   return settings.env.DSHPROXY_HOME || path.join(host.env.HOME || host.env.USERPROFILE || os.homedir(), '.dshproxy')
 }
