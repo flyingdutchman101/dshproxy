@@ -1,0 +1,46 @@
+# Ledger: R2 — Shared picker primitives
+
+## Completion contract
+
+- **Outcome**: on `main`, the paid-call code under `src/video`, `src/provider-picker`, `src/research` and `src/voice` starts child processes only through `src/video/picker/paid-process.js`, the outcome file has one writer helper, defects D1–D3 are fixed with tests that were red first, and no existing test line changed.
+- **Evidence**: `goal-gate check gate-r2.json` exits 0 in the `r2-pickers` worktree (`node --test test/structure-pickers.test.js` red at the start, green at the end; `node --test` green; `node scripts/check.js` green; `test/**`, `integrations/dsh-video/test/**` protected). KitChecks passes. All 7 CI jobs green on the PR head and on `main`.
+- **Scope**: the files in [plan.md](plan.md); new tests; packaging list and docs by the lead. Unchanged: every sentence, file name and byte on disk of the pickers; each runner's environment, timeout and kill rule; the plugin; the user's installed app and data.
+- **Stop and report**: a move that cannot be made without changing an existing test line or a pinned byte or sentence; the gate answering "needs a human"; the same failure surviving two different fixes; a review finding about money that cannot be closed.
+
+## Gates
+
+| Gate | Status | Evidence |
+|---|---|---|
+| Scout | done | facts below |
+| Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
+| S0 verify | open | |
+| S1 verify | open | |
+| S2 verify | open | |
+| S3 verify | open | |
+| Gate check, KitChecks | open | |
+| Reviews (fresh context; other model family) | open | |
+| PR, CI, merge | open | |
+
+Next step: dispatch S0.
+
+## Slices
+
+## Rulings
+
+- Ruling: no single store for the three pickers — because file names, record shapes, lifetimes (10, 5, 10 minutes), the overflow rule, the privacy rule (voice keeps no text) and every sentence differ, and the video journal would give the others its 60-second rule and ceiling.
+- Ruling: no single kill-and-timeout rule — because the three rules are each pinned and were ruled intended in 0025.
+- Ruling: no single validator and no single key store — because each merge changes what is refused or the bytes on disk; the shared parts (`secrets.js`, `filelock.js`) exist already.
+- Ruling: D2 is fixed by refusing a new quote at 100 live records, as voice refuses at 512 files — because eviction of a live record is what breaks single use — cost if wrong: a user with 100 open Foreplay quotes inside ten minutes must wait for one to expire.
+- Ruling: the journal scans stay — because a cache would keep a purchase decision in memory.
+
+## Scout facts (read in the code at `adf7d2d`)
+
+- Runners and their environment lists today:
+  - `src/video/picker/child.js` spawnChild (L477–565; env L50–59, L420–428): Windows SystemRoot, LOCALAPPDATA, APPDATA, TEMP, TMP, USERPROFILE, DSHPROXY_HOME; macOS HOME, TMPDIR, DSHPROXY_HOME, DSHPROXY_KEYCHAIN; API routes add VIDEOROUTER_API_KEY, KOVAPI_API_KEY, CALLIRRA_API_KEY, YOTTA_API_KEY; copied when a non-empty string. Quote and status 120 s (ops.js L24–25), submit none. Timeout: SIGTERM. A submit child is unref'd and left to finish; input 64 KiB, output 64 KiB then kill except a submit child.
+  - `src/provider-picker/foreplay-child.js` runPaid (L13–49): PATH, HOME, USERPROFILE, SYSTEMROOT, LOCALAPPDATA, FOREPLAY_API_KEY, one list for both systems, copied when any string (an empty one included), no windowsHide; 20 s; SIGTERM on timeout or cancel; input 8,192, output 32,768 then kill.
+  - `src/provider-picker/voice.js` run() (L28–71): fork of `voice-child.js` over IPC with a ready handshake; DSHPROXY_HOME always, plus HOME, PATH, SYSTEMROOT, SystemRoot, TMPDIR, DSHPROXY_KEYCHAIN, LOCALAPPDATA, TEMP, TMP, USERPROFILE, ELEVENLABS_API_KEY, copied when truthy, read from process.env; 150 s; SIGKILL; audio at most 50 MiB. L106–114: execFileSync PowerShell for the file permission on Windows, 15 s, synchronous between the claim and the spend.
+  - `src/video/workspace.js` invoke (L47–66): `node bin/dshproxy-krea.js`; Windows SystemRoot, LOCALAPPDATA, TEMP, TMP, USERPROFILE; macOS HOME, TMPDIR, DSHPROXY_KEYCHAIN; no DSHPROXY_HOME; copied when truthy; 90 s; SIGTERM; stdout and stderr together 65,536 then kill; takes no signal.
+- Stores: `src/video/picker/store.js` (journal `claims.log`, `quotes/`, `outcomes/`, `results/`; the outcome file has three writers: store.js L228–243, child.js L242–250, ops.js L44–57); `src/provider-picker/index.js` (`provider-picker-requests/<id>.json`, marker `<id>.json.claimed`, tombstone `{used:true,expires}` written in place at L86; clean-up L11–53 with the eviction at L41–46 and an unref'd 60 s timer per folder); `src/provider-picker/voice.js` (`voice-picker/<id>.json`, `<id>.claimed`, `<uuid>.mp3`).
+- Tests that pin the invariants: `video-picker-once`, `-store`, `-ceiling`, `-refusals`, `-child`, `-callers`, `-wired`, `-http`, `-cli`, `-mount`; `video-yotta-picker-flow`; `foreplay-picker-flow`, `-flow-child`, `-entries`; `provider-voice-picker`; `voice-picker`; `p0-paid-picker`; `integrations/dsh-video/test/submit.test.mjs`, `p0-bridge.test.mjs`.
+- Without a test today: env, timeout, kill and cap of `runPaid` and of `workspace.invoke`; voice's env list and 150 s; Foreplay expiry, the limit of 100 and eviction (index.js uses `Date.now()` directly, no clock seam); bytes of the key files. `foreplay-child.js` and `workspace.js` bind `spawn` when they load.
+- D1 side effect to mind: `NODE_TEST_CONTEXT` is not passed to the Foreplay child either, so keywrap's test guard is off there; a test that runs the real child with a saved key would ask the developer's login Keychain. Tests must stand in for the child process or set `DSHPROXY_KEYCHAIN` to a temporary keychain.
