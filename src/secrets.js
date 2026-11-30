@@ -7,6 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
 const { createIfAbsent } = require("./filelock");
+const { systemRoot, windowsPrograms } = require("./platform");
 
 const VERSION = Buffer.from("dg1");
 const NONCE_BYTES = 12;
@@ -54,7 +55,7 @@ const UNPROTECT_SCRIPT = [
 ].join("; ");
 
 function powershell(script, env) {
-  const exe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const exe = windowsPrograms(systemRoot("fallback")).powershell;
   return new Promise((resolve) => {
     execFile(exe, ["-NoProfile", "-NonInteractive", "-Command", script], { env: { ...process.env, ...env }, windowsHide: true, timeout: 20000 }, (error, stdout) => {
       resolve(error ? null : String(stdout).trim());

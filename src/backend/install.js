@@ -7,6 +7,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const { pipeline } = require("stream/promises");
 const { Readable } = require("stream");
+const { systemRoot, windowsPrograms } = require("../platform");
 
 // The program in the release archive: a .zip on Windows, a .tar.gz on macOS.
 const BINARY = process.platform === "win32" ? "cli-proxy-api.exe" : "cli-proxy-api";
@@ -59,9 +60,9 @@ async function downloadTo(url, file) {
   }
 }
 
-// Each system's own tar: Windows ships one in System32, macOS in /usr/bin.
+// Each system's own tar: Windows ships one in its system folder, macOS in /usr/bin.
 function extract(zip, dir) {
-  const tar = process.platform === "win32" ? path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
+  const tar = process.platform === "win32" ? windowsPrograms(systemRoot("fallback")).tar : "/usr/bin/tar";
   return new Promise((resolve, reject) => {
     execFile(tar, ["-xf", zip, "-C", dir], { windowsHide: true }, (error, _stdout, stderr) => {
       if (error) reject(new Error(`Could not unpack ${path.basename(zip)}: ${String(stderr).trim() || error.message}`));

@@ -16,6 +16,7 @@ const { execFile, execFileSync, spawn } = require("child_process");
 const YAML = require("yaml");
 const { dshHome } = require("./profile");
 const settingsFile = require("../settings");
+const { systemRoot, windowsPrograms } = require("../platform");
 
 const PROFILE = "desktop";
 const PACKAGE = "@local/dshproxy-video";
@@ -40,7 +41,8 @@ const UNSAFE = /[%"^&|<>!\r\n\0]/;
 const UNSAFE_NAMES = "% \" ^ & | < > ! or a line break";
 const SWITCHED_OFF = `The video plugin is switched off in ${HARNESS}. Switch it on under Plugins in ${HARNESS}; DSHProxy leaves it as you set it.`;
 
-const system32 = (name) => path.join(process.env.SystemRoot || "C:\\Windows", "System32", name);
+// Windows programs by full path, so nothing is looked up in the working folder or on PATH.
+const systemPrograms = () => windowsPrograms(systemRoot("fallback"));
 const firstLine = (text) => String(text || "").split(/\r?\n/)[0].trim();
 // Resolved, with either slash, without regard to case.
 const pathKey = (item) => path.resolve(item).replace(/[\\/]+$/, "").toLowerCase();
@@ -89,7 +91,7 @@ function isDirectory(dir) {
 // The command line registered for dsh: links, or null.
 function registeredCommand() {
   try {
-    const text = execFileSync(system32("reg.exe"), ["query", REGISTRY_KEY, "/ve"], { encoding: "utf8", windowsHide: true, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+    const text = execFileSync(systemPrograms().reg, ["query", REGISTRY_KEY, "/ve"], { encoding: "utf8", windowsHide: true, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
     const found = /REG_(?:EXPAND_)?SZ\s+(.+)$/m.exec(text);
     return found ? found[1].trim() : null;
   } catch {
@@ -149,7 +151,7 @@ function macProcesses() {
 function harnessProcesses() {
   if (MAC) return macProcesses();
   return new Promise((resolve, reject) => {
-    execFile(system32(path.join("WindowsPowerShell", "v1.0", "powershell.exe")), ["-NoProfile", "-NonInteractive", "-Command", PROCESS_SCRIPT], { windowsHide: true, timeout: PROCESS_LIST_MS }, (error, stdout) => {
+    execFile(systemPrograms().powershell, ["-NoProfile", "-NonInteractive", "-Command", PROCESS_SCRIPT], { windowsHide: true, timeout: PROCESS_LIST_MS }, (error, stdout) => {
       const lines = String(stdout || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
       if (error || lines.pop() !== "END") return reject(new Error("the process list could not be read"));
       return resolve(lines.filter((line) => line.startsWith("P|")).map((line) => ({ name: PROCESS_NAME, path: line.slice(2).trim() || null })));
@@ -373,7 +375,7 @@ function runCommand({ command, args = [], env = process.env, cwd, timeoutMs = IN
     const line = `""${command}" ${args.map(quoted).join(" ")} 2>&1"`;
     let child;
     try {
-      child = spawn(system32("cmd.exe"), ["/d", "/v:off", "/s", "/c", line], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "ignore"] });
+      child = spawn(systemPrograms().cmd, ["/d", "/v:off", "/s", "/c", line], { cwd, env, windowsHide: true, windowsVerbatimArguments: true, stdio: ["ignore", "pipe", "ignore"] });
     } catch (error) {
       return resolve({ code: null, timedOut: false, output: "", error: `not started: ${firstLine(error.message)}` });
     }
@@ -400,7 +402,7 @@ function runCommand({ command, args = [], env = process.env, cwd, timeoutMs = IN
     timer = setTimeout(() => {
       timedOut = true;
       // Ending cmd.exe alone would leave what it started.
-      execFile(system32("taskkill.exe"), ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true, timeout: 15000 }, () => {
+      execFile(systemPrograms().taskkill, ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true, timeout: 15000 }, () => {
         // Something that outlived the tree may still hold the output open.
         grace = setTimeout(() => {
           child.stdout.destroy();

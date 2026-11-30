@@ -7,6 +7,7 @@ const { spawn, execFile } = require('node:child_process');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { promisify } = require('node:util');
+const { systemRoot, windowsPrograms } = require('../platform');
 
 // The official https://antigravity.google/cli/install.{sh,ps1} bootstrappers use
 // https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json
@@ -105,13 +106,13 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
     if(typeof install!=='boolean' || !safeDisplayPath(target) ||
       !(target===info.executable || (!install && !windows && ['/opt/homebrew/bin/agy','/usr/local/bin/agy','/usr/bin/agy'].includes(target))))throw Object.assign(unsafe(),{code:'SETUP_INVALID_PATH'});
     if(windows){
-      const root=env.SystemRoot??env.SYSTEMROOT;
-      if(!/^[a-z]:\\windows$/i.test(root))throw declined();
-      const ps=paths.join(root,'System32','WindowsPowerShell','v1.0');
+      const root=systemRoot('standard',env);
+      if(!root)throw declined();
+      const win=windowsPrograms(root,paths);
       try {
-        const {stdout}=await exec(paths.join(ps,'powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-Command',
+        const {stdout}=await exec(win.powershell,['-NoLogo','-NoProfile','-NonInteractive','-Command',
           "$ErrorActionPreference='Stop'; $id=[System.Security.Principal.WindowsIdentity]::GetCurrent(); if ([System.Security.Principal.WindowsPrincipal]::new($id).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }; [Console]::WriteLine('unelevated')"],
-          {signal,shell:false,windowsHide:true,timeout:10000,maxBuffer:128,cwd:ps,env:{SystemRoot:root,WINDIR:root,PATH:paths.join(root,'System32')}});
+          {signal,shell:false,windowsHide:true,timeout:10000,maxBuffer:128,cwd:win.powershellFolder,env:{SystemRoot:root,WINDIR:root,PATH:win.system32}});
         if(!['unelevated\n','unelevated\r\n'].includes(stdout))throw declined();
       }catch{signal?.throwIfAborted();throw declined();}
     }else if(!Number.isSafeInteger(geteuid()) || geteuid()<=0)throw declined();
@@ -175,10 +176,10 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
     const options={signal,shell:false,windowsHide:true,timeout:10_000,killSignal:'SIGKILL',maxBuffer:8192,cwd:windows?env.LOCALAPPDATA:home,env:cleanEnv};
     let program,args;
     if(windows){
-      const root=env.SystemRoot ?? env.SYSTEMROOT;
-      if(!/^[a-z]:\\windows$/i.test(root))throw Error('Unsupported Windows system directory');
-      const ps=paths.join(root,'System32','WindowsPowerShell','v1.0');
-      program=paths.join(ps,'powershell.exe');cleanEnv.PATH=paths.join(root,'System32');cleanEnv.PSModulePath=paths.join(ps,'Modules');
+      const root=systemRoot('standard',env);
+      if(!root)throw Error('Unsupported Windows system directory');
+      const win=windowsPrograms(root,paths);
+      program=win.powershell;cleanEnv.PATH=win.system32;cleanEnv.PSModulePath=win.powershellModules;
       // No executable path is interpreted as PowerShell code; no RunAs/elevation,
       // arguments, redirected streams, injected keystrokes, or wait on sign-in.
       cleanEnv.DSHPROXY_AGY_SIGNIN=executable;
@@ -214,11 +215,11 @@ function createPlatform({platform=process.platform,arch=process.arch,home=os.hom
       const opts={signal,shell:false,windowsHide:true,killSignal:'SIGKILL',maxBuffer:1024,env:{DSHPROXY_AGY_DISCLOSURE:text}};
       let cmd,args;
       if(windows){
-        const root=env.SystemRoot??env.SYSTEMROOT;
-        if(!/^[a-z]:\\windows$/i.test(root))return false;
-        const ps=paths.join(root,'System32','WindowsPowerShell','v1.0');
-        cmd=paths.join(ps,'powershell.exe');opts.cwd=ps;
-        Object.assign(opts.env,{SystemRoot:root,WINDIR:root,PATH:paths.join(root,'System32'),PSModulePath:paths.join(ps,'Modules')});
+        const root=systemRoot('standard',env);
+        if(!root)return false;
+        const win=windowsPrograms(root,paths);
+        cmd=win.powershell;opts.cwd=win.powershellFolder;
+        Object.assign(opts.env,{SystemRoot:root,WINDIR:root,PATH:win.system32,PSModulePath:win.powershellModules});
         // OKCancel with Button2 (Cancel) focused. Closing the dialog is never OK.
         args=['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',"$ErrorActionPreference='Stop'; Microsoft.PowerShell.Utility\\Add-Type -AssemblyName System.Windows.Forms; $answer=[System.Windows.Forms.MessageBox]::Show($env:DSHPROXY_AGY_DISCLOSURE,'DSHProxy: Antigravity CLI setup','OKCancel','Question','Button2'); if ($answer -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::WriteLine('allow') }"];
       }else{

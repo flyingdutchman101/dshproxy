@@ -187,7 +187,7 @@ test('the detached worker loads the write layer when it starts, and writes its r
   // The update's result goes into the checkout's .git folder. An empty one
   // is enough here: the update fails at its first look at the checkout.
   for (const dir of [mailbox, path.join(installed, '.git')]) fs.mkdirSync(dir, { recursive: true });
-  const shipped = ['src/filelock.js', ...fs.readdirSync(path.join(source, 'src', 'self-update')).filter((name) => name.endsWith('.js')).map((name) => `src/self-update/${name}`)];
+  const shipped = ['src/filelock.js', 'src/platform.js', ...fs.readdirSync(path.join(source, 'src', 'self-update')).filter((name) => name.endsWith('.js')).map((name) => `src/self-update/${name}`)];
   for (const name of shipped) {
     for (const root of [installed, stage]) fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.copyFileSync(path.join(source, name), path.join(installed, name));

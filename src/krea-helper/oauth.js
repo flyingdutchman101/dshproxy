@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {execFile} = require('node:child_process');
 const {withLock,replaceFileAsync} = require('../filelock');
+const {systemRoot,windowsPrograms} = require('../platform');
 const resource = 'https://api.krea.ai/mcp';
 const trusted = new Set(['https://api.krea.ai', 'https://krea.ai', 'https://www.krea.ai']);
 function check(ok) { if (!ok) throw Error('KREA_REFUSED'); }
@@ -86,8 +87,8 @@ async function login(options) {
 // PowerShell subprocess boundary. Both programs and pipes are non-interactive.
 function dpapi(mode,data) {
   check(process.platform==='win32' && ['Protect','Unprotect'].includes(mode));
-  const root=process.env.SystemRoot;check(root && path.win32.isAbsolute(root));
-  const ps=path.join(root,'System32','WindowsPowerShell','v1.0','powershell.exe');
+  const root=systemRoot('required');check(root);
+  const ps=windowsPrograms(root).powershell;
   const script=`$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String([Console]::In.ReadToEnd()); $o=[Security.Cryptography.ProtectedData]::${mode}($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($o))`;
   return new Promise((resolve,reject)=>{const fail=()=>reject(Error('KREA_REFUSED'));
     const child=execFile(ps,['-NoProfile','-NoLogo','-NonInteractive','-Command',script],{timeout:10000,maxBuffer:32768,windowsHide:true,env:{SystemRoot:root,WINDIR:root,LOCALAPPDATA:process.env.LOCALAPPDATA,TEMP:process.env.TEMP}},(err,out)=>{

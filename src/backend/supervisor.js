@@ -5,6 +5,7 @@ const http = require("http");
 const net = require("net");
 const path = require("path");
 const { spawn, execFile } = require("child_process");
+const { systemRoot, windowsPrograms } = require("../platform");
 
 const RESTART_WINDOW_MS = 5 * 60 * 1000;
 const MAX_RESTARTS = 5;
@@ -41,7 +42,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Full path of a running process's program, or null when there is no such
 // process or Windows will not say.
 function windowsProcessPath(pid) {
-  const exe = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const exe = windowsPrograms(systemRoot("fallback")).powershell;
   return new Promise((resolve) => {
     execFile(exe, ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue).Path`], { windowsHide: true, timeout: 15000 }, (error, stdout) => {
       resolve(error ? null : String(stdout).trim() || null);

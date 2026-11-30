@@ -8,8 +8,14 @@ const crypto = require('node:crypto');
 const cp = require('node:child_process');
 const net = require('node:net');
 const { promisify } = require('node:util');
+// Loaded here, at start, like the rest: the worker must never load code later,
+// once the checkout may already hold the new revision.
+const { systemRoot, windowsPrograms } = require('../platform');
 const exec = promisify(cp.execFile);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// By full path: a bare name is looked up in the working directory (the checkout
+// or the stage) and on PATH first.
+const powershell = () => windowsPrograms(systemRoot('fallback')).powershell;
 
 function createHost({ platform = process.platform, guiPid, timeoutMs = 60000, pollMs = 250, desktopCommand = file => [file] } = {}) {
   let launched, session, transaction, resumeGateway;
@@ -51,10 +57,10 @@ function createHost({ platform = process.platform, guiPid, timeoutMs = 60000, po
       const intended = path.join(plan.root, appName(), ...(platform === 'darwin' ? ['Contents','MacOS','DSHProxy'] : []));
       const image = (platform === 'darwin'
         ? await command('/bin/ps',['-p',String(pid),'-o','comm='],plan.root)
-        : await command('powershell.exe',['-NoProfile','-NonInteractive','-Command',`(Get-Process -Id ${pid} -ErrorAction Stop).Path`],plan.root)).stdout.trim();
+        : await command(powershell(),['-NoProfile','-NonInteractive','-Command',`(Get-Process -Id ${pid} -ErrorAction Stop).Path`],plan.root)).stdout.trim();
       if (!image || path.relative(await fs.realpath(intended),await fs.realpath(image)) !== '') throw new Error('Run the app built in this checkout to install its update. Moved copies must be updated manually.');
       await command('git', ['--version'], plan.root);
-      await command(platform === 'win32' ? 'powershell.exe' : '/bin/bash',
+      await command(platform === 'win32' ? powershell() : '/bin/bash',
         platform === 'win32' ? ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'] : ['--version'], plan.root);
     },
     async build(plan) {
@@ -72,7 +78,7 @@ function createHost({ platform = process.platform, guiPid, timeoutMs = 60000, po
         await command('/usr/bin/codesign', ['--force', '--sign', '-', bundle], plan.stage);
         await command('/usr/bin/codesign', ['--verify', '--strict', bundle], plan.stage);
       } else {
-        await command('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(plan.stage, 'app', 'build.ps1')], plan.stage, 600000);
+        await command(powershell(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(plan.stage, 'app', 'build.ps1')], plan.stage, 600000);
       }
       for (const name of [appName(), 'node_modules']) {
         const stat = await fs.lstat(path.join(plan.stage, name));

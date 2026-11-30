@@ -22,7 +22,7 @@
 //   writeOnce(file, value, { existing })    a record file that is created once and never changed
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
-const path = require('node:path');
+const { systemRoot, windowsPrograms } = require('../../platform');
 
 // The function that starts a process, as it is at this moment. A runner that
 // takes it once, when its file is loaded, keeps that one from then on; a
@@ -275,14 +275,16 @@ function forkExchange({ file, env, input, timeoutMs, signal, killSignal }) {
 // it, 15 seconds at most; it throws when that fails, and then the caller must
 // not go on. For Windows only: the caller asks for it there and nowhere else.
 function restrictToOwnerOnWindows(file) {
-  const system = path.join(process.env.SystemRoot, 'System32');
+  const root = systemRoot('required');
+  // Without it there is no PowerShell to name; the file stays as open as it is.
+  if (!root) throw new TypeError('SystemRoot is not set to an absolute path');
   const script = ["$ErrorActionPreference='Stop'", '$p=$env:DSHPROXY_RESERVED_OUTPUT',
     '$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
     '$acl=[System.IO.File]::GetAccessControl($p)',
     "$acl.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;'+$sid+')',[System.Security.AccessControl.AccessControlSections]::Access)",
     '[System.IO.File]::SetAccessControl($p,$acl)'].join(';');
-  childProcess.execFileSync(path.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
-    { env: { SystemRoot: process.env.SystemRoot, DSHPROXY_RESERVED_OUTPUT: file }, windowsHide: true, timeout: 15000 });
+  childProcess.execFileSync(windowsPrograms(root).powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+    { env: { SystemRoot: root, DSHPROXY_RESERVED_OUTPUT: file }, windowsHide: true, timeout: 15000 });
 }
 
 // ------------------------------- a record that exists once -------------------------------
