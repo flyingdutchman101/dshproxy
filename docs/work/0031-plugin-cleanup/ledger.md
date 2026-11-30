@@ -25,6 +25,8 @@ Next step: dispatch S1 and S3.
 
 ## Rulings
 
+- Ruling (30 Nov 11:50): D2 is dropped from this release. Frozen tests pin the old prefix and suffix rules for errors without a code (`test/video-picker-wired.test.js` L178: "Krea workspace sign-in required." followed by another sentence → "not sent"; `test/video-picker-child.test.js` L447: a key sentence ending in "No request sent." → "not sent"). So the child's `legacyCode` is the old table, unchanged, used only when an error has no code. Every real producer now carries a code, and a code decides first (D1 holds). An uncoded error that merely ends in "No request sent." still reads "not sent", as before this release. Within the user's approval of 11:38 (a named fallback in the child), but wider than the "complete sentences only" it described: reported to the user.
+
 - **Human approval (30 Nov 11:38):** the picker child keeps an exact-sentence fallback for errors without a code (complete sentences the modules produce today, no prefix or suffix matching), in one function `legacyCode`, because four frozen tests in `test/video-picker-child.test.js` (L361, 362, 414, 447) pass uncoded errors and expect "not sent". The structural test's exemption line was changed to allow `legacyCode` in `src/video/picker/child.js` as well as in the runner. Gate re-armed as `gate-r5b.json` on that change.
 
 - Ruling: D3 (the plugin's home folder takes HOME before USERPROFILE, the gateway the other way round on Windows) is recorded, not changed — a behaviour change for users whose HOME is set on Windows; S3 pins today's order.
