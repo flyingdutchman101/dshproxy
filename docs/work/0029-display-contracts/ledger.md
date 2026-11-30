@@ -20,6 +20,8 @@
 | Reviews | open | |
 | PR, CI, merge | open | |
 
+Lead to-do at integration: add `app/DisplayContract.cs` to `TRACKED` in `scripts/package-windows.py` (beside `app/WindowsApiCatalog.cs`), or the Windows kit does not compile.
+
 Next step: collect S2 (Windows, worktree `r3-s2-windows`) and S3 (macOS, worktree `r3-s3-mac`); push S2 early for Windows CI.
 
 ## Slices
