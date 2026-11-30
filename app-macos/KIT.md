@@ -10,9 +10,48 @@ Foundation only (no AppKit, no SwiftUI) so `KitChecks` can test it. macOS 13+. S
 Package.swift                 targets: DSHProxyKit (library), DSHProxyApp (executable), KitChecks (executable)
 Sources/DSHProxyKit/*.swift
 Sources/DSHProxyApp/*.swift   the app (SwiftUI + AppKit)
-Sources/KitChecks/main.swift  the checks: `swift run KitChecks` exits 0 when all pass, 1 otherwise, one line per check
+Sources/KitChecks/main.swift  the harness (check, expect, the runner, the count, the exit code)
+Sources/KitChecks/*.swift     the checks, one file per subject (below); StandIns.swift: the stand-ins they share
 build.sh                      swift build -c release; makes ../DSHProxy.app (git-ignored), ad-hoc signed
 ```
+
+## Running the checks
+
+From the DSHProxy folder, with the Command Line Tools alone:
+
+```
+swift run --package-path app-macos KitChecks            # all checks
+swift run --package-path app-macos KitChecks IdleStop   # only the checks whose name contains "IdleStop"
+```
+
+Each check prints one line (`ok    <name> (<seconds> s)` or `FAIL  <name>: <why>`). Then a count line
+(`53 checks ran.`, or with a word `4 of 53 checks ran (names containing "IdleStop").`) and last, always,
+`N passed, M failed`, which CI and tools read. The exit code is 0 when every check that ran passed, 1 when one
+failed or when the word matched no check name (so a mistyped word is not a green run), 2 for more than one argument.
+The word is matched anywhere in the name, ignoring case: the names start with their subject
+(`Locations:`, `CommandRunner:`, `Mapping:`, `Antigravity CLI`, `Voice:`, `Display contract:` …), so a subject
+name runs that subject. A full run takes about 40 s, most of it the GatewayProcess check that waits out a
+gateway ignoring SIGTERM.
+
+| File | Section | Checks |
+| --- | --- | --- |
+| `Locations.swift` | 1. `Locations.find` (and the API catalog check that has always run first) | 4 |
+| `CommandRunner.swift` | 2. `CommandRunner` | 4 |
+| `StatusProbe.swift` | 3. `StatusProbe` | 3 |
+| `ControlClient.swift` | 4. `ControlClient` | 3 |
+| `GatewayProcess.swift` | 5. `GatewayProcess` | 4 |
+| `IdleStop.swift` | 6. `IdleStop` | 4 |
+| `StreamingCommand.swift` | 6b. `StreamingCommand` | 3 |
+| `LoginItem.swift` | 6c. `LoginItem` (start at login) | 1 |
+| `Mapping.swift` | 7. Mapping, with the Antigravity CLI, provider picker, voice, video and Krea checks | 23 |
+| `DisplayContract.swift` | 8. The display contract (and the voice medical-note check) | 4 |
+
+`main.swift` calls each file's `check…()` function in this order, the order the checks ran in when they were one
+file. A new check goes into its subject's function; a new subject is a new file plus one line in the runner.
+
+There is no XCTest (or Swift Testing) target: the Command Line Tools, which are all this package needs, ship
+without XCTest (`xcrun --find xctest` fails), so the checks are a program of their own that runs the same here
+and in CI. CI runs it on macOS (`swift run --package-path app-macos KitChecks` in `.github/workflows/ci.yml`).
 
 ## Public API
 
