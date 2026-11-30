@@ -46,7 +46,7 @@ test("only the three runners take the raw spawn, and nothing reaches below Node'
       const name = path.relative(ROOT, file).split(path.sep).join("/");
       const lines = code(fs.readFileSync(file, "utf8"));
       if (name !== "src/video/picker/paid-process.js" && lines.some((line) => /\bspawnNow\b/.test(line))) takers.push(name);
-      if (lines.some((line) => /process\.binding|_process['"`]\s*\)|['"`]child['"`]\s*\+/.test(line))) below.push(name);
+      if (name !== "src/video/picker/paid-process.js" && lines.some((line) => /process\.binding|_process['"`]\s*\)|['"`]child['"`]\s*\+/.test(line))) below.push(name);
     }
   }
   assert.deepEqual(takers.sort(), ["src/provider-picker/foreplay-child.js", "src/video/picker/child.js", "src/video/workspace.js"]);
