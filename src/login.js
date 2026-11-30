@@ -77,8 +77,9 @@ function listenLoopback(port, handler) {
 }
 
 // `credentials()` returns the backend's credential list; it is used to name
-// the account that was added.
-function createLogins({ management, log = () => {}, now = Date.now, listen = listenLoopback }) {
+// the account that was added. `onSignedIn` runs once per finished sign-in,
+// however often its status is asked for afterwards.
+function createLogins({ management, log = () => {}, now = Date.now, listen = listenLoopback, onSignedIn = () => {} }) {
   const sessions = new Map();
 
   function finish(session) {
@@ -170,6 +171,8 @@ function createLogins({ management, log = () => {}, now = Date.now, listen = lis
     } catch (error) {
       return { status: "wait", error: null, account: null, note: error.message };
     }
+    // Another poll finished it meanwhile: it is not finished twice.
+    if (session.status !== "wait") return { status: session.status, error: session.error, account: session.account };
     if (reply?.status === "ok") {
       session.status = "ok";
       finish(session);
@@ -180,6 +183,7 @@ function createLogins({ management, log = () => {}, now = Date.now, listen = lis
         session.account = null;
       }
       log(`signed in to ${PROVIDERS[session.provider].label}${session.account ? ` as ${session.account}` : ""}`);
+      onSignedIn(session);
     } else if (reply?.status === "error") {
       session.status = "error";
       session.error = String(reply.error || "The sign-in failed.");

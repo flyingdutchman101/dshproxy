@@ -132,7 +132,12 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     // not go on serving meanwhile.
     if (JSON.stringify(taken) !== JSON.stringify({ lanes: settings.lanes, models: settings.models, primary: settings.primary })) offerings.invalidate();
     Object.assign(settings, taken);
-    if (primaryChanged) order.refresh();
+    // Another account serves first now, as with the control route: what was
+    // learned about rate limits no longer holds.
+    if (primaryChanged) {
+      failover.clear();
+      order.refresh();
+    }
     state = await app.snapshot(state.home);
     // The chat models and the video entries that are switched on.
     const offeredNow = app.profileModels(state);
@@ -222,7 +227,8 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   });
 
   const management = createManagement({ host: settings.host, port: settings.backendPort, key: managementKey });
-  const logins = createLogins({ management, log });
+  // A finished sign-in changes the accounts once; later polls of it do not.
+  const logins = createLogins({ management, log, onSignedIn: () => afterChange() });
   const limits = createLimits({
     management,
     detailsFor: (file) => accounts.details(state.authDir, file),
@@ -265,10 +271,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     apiCatalog: require('./api-catalog').createApiCatalog({ settings, readable: state.readable, custom: state.custom }),
     routes: {
       "POST login/start": ({ provider }) => logins.start(String(provider || "")),
-      "GET login/status": (_body, { id }) => logins.status(String(id || "")).then((result) => {
-        if (result.status === "ok") afterChange();
-        return result;
-      }),
+      "GET login/status": (_body, { id }) => logins.status(String(id || "")),
       "POST login/cancel": ({ id }) => logins.cancel(String(id || "")).then((cancelled) => ({ cancelled })),
       "GET limits": async (_body, { refresh }) => {
         const report = await limits.read({ accounts: accounts.list(state.authDir), force: refresh === "1" });
