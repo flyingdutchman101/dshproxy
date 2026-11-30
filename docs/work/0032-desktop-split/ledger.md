@@ -14,13 +14,13 @@
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
 | S1 verify (move script, Windows CI) | done | move script: only moves (413 chunks, 6 → 26 files); Windows CI run 46406219346 (draft PR #16): the app builds, 1712 tests, the only 3 failures are the structural rules left for S2 |
-| S2 verify (Windows CI) | fix round 1 | fix run 46411551325: all 7 jobs green. Red probe run 46411558537 (the new tests against the code before S2): D1 (picker rows) and D4 (dialogs) fail as they must; D2 (tree kill) and D3 (failed response) PASS on the old code, so they prove nothing yet: [briefs/FIX1.md](briefs/FIX1.md) |
+| S2 verify (Windows CI) | done after two fix rounds: fix run 46415066696 all 7 green; red probe 2 run 46415069146: D1, D2, D4 fail on the code before the fixes. D3 passes there as well (loopback, short answers): closed by written evidence (the documented .NET rule that a WebException's Response must be disposed; FIX1 tried a connection limit of 2 and a 1 MiB body and still saw no effect), its test renamed to what it asserts. Earlier: | fix run 46411551325: all 7 jobs green. Red probe run 46411558537 (the new tests against the code before S2): D1 (picker rows) and D4 (dialogs) fail as they must; D2 (tree kill) and D3 (failed response) PASS on the old code, so they prove nothing yet: [briefs/FIX1.md](briefs/FIX1.md) |
 | S3 verify | done | not reproduced; no change; KitChecks 53/53, app builds |
 | Gate check, KitChecks, app build | open | |
-| Reviews | fix round 2 | (a) other model family, diff of the leak fixes (`gemini-4-carbon-high`): 1 "major" that does not hold as stated (a gateway that exits by itself is disposed at the next start; a stopped one by its Exited handler; at most one exited process held: minor, recorded), 2 minor; (b) fresh-context **self-review**: 0 blocker, 0 major; the move script probed with 8 kinds of hidden change, all caught; minors. Both found the clicked switch left flipped after a failed command. The lead added two structural rules (every source file compiled and shipped; unqualified `Controls.Clear()`); the rest in [briefs/FIX2.md](briefs/FIX2.md) |
+| Reviews | done; FIX2 closed the clicked switch, the Kill fallback (by reading: making taskkill fail to start needs system changes) and the wait dialogs' icons; | (a) other model family, diff of the leak fixes (`gemini-4-carbon-high`): 1 "major" that does not hold as stated (a gateway that exits by itself is disposed at the next start; a stopped one by its Exited handler; at most one exited process held: minor, recorded), 2 minor; (b) fresh-context **self-review**: 0 blocker, 0 major; the move script probed with 8 kinds of hidden change, all caught; minors. Both found the clicked switch left flipped after a failed command. The lead added two structural rules (every source file compiled and shipped; unqualified `Controls.Clear()`); the rest in [briefs/FIX2.md](briefs/FIX2.md) |
 | PR, CI, merge | open | |
 
-Next step: S2 (leaks, tree kill), proven in Windows CI.
+Next step: PR, CI, fast-forward `main`.
 
 ## Rulings
 

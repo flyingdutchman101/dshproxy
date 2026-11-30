@@ -210,7 +210,9 @@ $shell.Dispose()
 // - A short answer arrives whole with its headers, and .NET then frees the
 //   connection by itself (Windows CI: a 32-byte answer passed on the old code).
 //   Here the answer is 1 MiB, so most of it is still unread when the check ends.
-test('the gateway check releases the connection of an answer that is not 200', async t => {
+// D3 is not observable here: the old code passes this test too (Windows CI,
+// 30 Nov). It asserts only that a 503 answer reads as "not running" every time.
+test('the gateway check reads an answer that is not 200 as not running, every time', async t => {
   if (!windows) return;
   const root = folder(t, 'dsh-answers-');
   const body = '{"error":"synthetic: not ready","padding":"' + 'x'.repeat(1024 * 1024) + '"}';
