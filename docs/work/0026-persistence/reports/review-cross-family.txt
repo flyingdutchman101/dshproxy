@@ -1,0 +1,25 @@
+served by: gemini-4-carbon-high
+
+**(1) Caller behaviour (R2)**
+- `src/krea-helper/oauth.js:161` — **MAJOR**: Replacing `patiently(() => fs.rename(...))` with `replaceFileAsync(..., { retry: true })` changes the error thrown on exhausted Windows rename retries. Previously `patiently` rethrew the raw `EPERM`/`EBUSY`/`EACCES` `Error` (with `.code`); `replacement` throws `new Error("${target} could not be replaced...")` with no `.code`. Any caller/test inspecting `err.code` fails.
+- `src/self-update/desktop-worker.js:16` — **MINOR**: `reply` previously used `{ flag: 'wx' }` without unlinking `pending`, throwing `EEXIST` if `pending` already existed. Passing `temporary: .../pending` makes `replaceFileAsync` delete an existing `pending` and overwrite it instead of failing.
+
+**(2) Failure paths of `src/filelock.js`**
+- `src/filelock.js:148,169` — **MAJOR**: When `mode` is omitted (`undefined`) and `flush: false`, Node's `fs.writeFileSync` / `fs.promises.writeFile` default `mode` to `0o666` (yielding `0o644` under umask `022`). However, in `NON_BLOCKING.create` when `flush: true` (`line 171`), `fs.promises.open(file, 'wx', undefined)` also defaults to `0o666`, *except* if a caller passes `temporary` where a directory exists: `NON_BLOCKING.discard` (`line 181`) calls `fs.promises.rm(file, { force: true })` (no `recursive`, so safe for dirs, *but* unlike `unlinkSync`, `rm` has different error semantics on non-regular files/symlinks on some platforms) and `BLOCKING.discard` (`line 85`) blocks the event loop via `Atomics.wait` up to 105ms inside `async function replaceFile` (`line 250`)! Calling `await replaceFile(...)` on the gateway event loop when `unlinkSync` hits `EBUSY` blocks the entire Node event loop for 105ms.
+- `src/filelock.js:153,174` — **MAJOR**: If `writeFileSync(handle, text)` (`line 153`) or `handle.writeFile(text)` (`line 174`) throws (e.g. `ENOSPC`) *before* `ours = true` is reached on the `EEXIST` retry path (`line 203-204`), `ours` is still `false`! The `finally` block (`line 218: if (ours) yield io.discard(file)`) skips cleanup, leaving the newly created half-written temporary file behind on disk.
+  *Failing scenario*: Interrupted previous run left `foo.tmp`. Next `writeWhole` (`temporary: 'foo.tmp'`) hits `EEXIST` (`ours = false`), `discard` unlinks `foo.tmp`, second `io.create` opens a fresh `foo.tmp` (`wx` succeeds), then `writeFileSync` or `fsyncSync` throws `ENOSPC`/`EIO`. `io.create` throws before `ours = true` (`line 204`); `finally` sees `ours === false` and leaks the partial `foo.tmp`.
+
+**(3) Generator-driven three forms**
+- `src/filelock.js:222-225` — **MAJOR**: `runBlocking` does not unwrap or reject promises! If a caller of `replaceFileSync` passes an async `beforeRename` (or async custom `rename`/`sleep`), `yield beforeRename()` yields a `Promise` object, `runBlocking` immediately resumes the generator without waiting for it to settle, and ignores rejections (causing `UnhandledPromiseRejection` after rename already happened).
+
+**(4) Races in `app.js`, `limits.js`, `dsh/profile.js`**
+- `src/dsh/profile.js:542-635` — **MINOR**: In `verify()`, `readPatch` is now called once (`line 548`), removing the redundant `try/catch` reads, *except* `lines 605` and `631` still assume `doc.contents.items` exists (`doc.contents` can be `null` on an empty YAML file `""`). Previously `findEntry(doc)` returned `undefined` safely, `problems.push("no llm-pi-ai...")` ran, and `doc.contents.items` threw `TypeError` caught at `line 623`, pushing `Cannot read properties of null` into `problems`—still happens, no new race, so otherwise **no finding** on races in `unlockOnce` or `limits.js`.
+
+**(5) Structural test bypasses**
+- `test/structure-persistence.test.js:21` — **MAJOR**:
+  1. `code()` only strips full-line `//` comments (`line.replace(/^\s*\/\/.*$/, "")`). Inline comments like `const x = 1; // fs.renameSync(a, b)` are counted, while `fs["renameSync"](a, b)` or `const { renameSync } = require("fs"); renameSync(a, b)` (no leading dot!) completely bypass `/\.rename(Sync)?\s*\(/` (`line 39`).
+  2. `MOVES` (`lines 28-33`) checks `hits.length > allowed` per file. If one of the 4 allowed move calls in `desktop-host.js` or `settings.js` is deleted or refactored, an ad-hoc atomic-write `fs.renameSync` added to that same file keeps `hits.length <= allowed` and passes silently.
+  3. Cycle detector (`line 54`) only matches `require('./...')` literals; `node:` / dynamic path / `.mjs` `import` cycles are ignored.
+
+**(6) Spec criteria without tests**
+- **MAJOR**: The `=== NAMES OF THE NEW TESTS ===` section in the prompt is completely empty—either zero new tests were added in this diff, violating R1 ("A defect is closed by a test at a public seam..."), B1, B2, B3, B4, D1, D2, and D3, or they were omitted from the review packet. Assuming empty means none added: D1 (`snapshot` single master-key unlock), D2 (`limits.clear()` / `useReset()` in-flight generation isolation), D3 (`profile.verify()` single read/error), and B2 (`replaceFile*` options/cleanup) all lack closing tests.

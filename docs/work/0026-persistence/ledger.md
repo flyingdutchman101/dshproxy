@@ -15,26 +15,38 @@ Gate armed 30 Nov 00:40 (`gate-r1.json`, kept out of git by `.git/info/exclude`)
 |---|---|---|
 | Scout (claims checked against the code) | done | summary below |
 | Spec and plan written | done | [spec.md](spec.md), [plan.md](plan.md); no approval gate: the user said go for P1–P3 and chose the standing approval |
-| S1 verify | open | |
-| S5 verify | open | |
-| S2 verify | open | |
-| S3 verify | open | |
-| S4 verify | open | |
-| Integration: gate check, KitChecks | open | |
-| Independent review | open | |
+| S1 verify | done | lead reran: 40 new tests red on the base source, 207 pass, 0 fail with the layer (filelock, the stores that use it, Antigravity setup); no existing test line changed; [reports/S1.md](reports/S1.md) |
+| S5 verify | done | lead reran: 5 new tests red on the base source, 107 pass, 0 fail after; [reports/S5.md](reports/S5.md) |
+| S2 verify | done | lead reran: 6 new tests red on the base source, 177 pass, 0 fail after; `d02d12e` |
+| S3 verify | done | lead reran: 9 new tests red on the base sources, 187 pass, 0 fail after; one fix round (a test line that touched `process.exitCode`); `cd6cdc2` |
+| S4 verify | done | pure move: 163 pass, 0 fail with the change; one new test red on base (the worker did not load the layer yet); `b10465b` |
+| Integration: gate check, KitChecks | done before FIX1; rerun after | 30 Nov 01:27: gate `pass: 3 check(s) green, protected files intact`; KitChecks 49 passed |
+| Independent review | fix round 1 | (a) other model family, diff only: `gemini-4-carbon-high` via the reviewer lane, [reports/review-cross-family.txt](reports/review-cross-family.txt) (its "no tests" finding came from an empty test list in my packet, not from the branch); (b) fresh-context **self-review** that ran code: 0 blocker, 1 major (a Windows path in a new test), minors. Accepted findings: [briefs/FIX1.md](briefs/FIX1.md) |
 | PR, CI on Windows and macOS, merge | open | |
 
-Next step: collect S1 and S5 (teammates `r1-s1`, `r1-s5`); then dispatch S2, S3, S4 from S1's accepted commit.
+Next step: collect FIX1 (teammate `r1-s1`), rerun the gate and KitChecks, push, PR, CI, merge.
 
 ## Slices
 
 `<slice> | <status> | verify | files | fix rounds | commit`
+
+- S1 | accepted with concerns ruled | 207 pass, 0 fail; red 40 on base | 2 | 0 | head of `r1/s1-layer`
+- S5 | accepted | 107 pass, 0 fail; red 5 on base | 2 | 0 | `21a270b` on `r1/s5-limits`
 
 ## Rulings
 
 - Ruling: no new cross-process locks in R1 — because a lock on `settings.json` or the profile files needs a blocking wait on the gateway's event loop or async signatures through 83 synchronous test call sites, and adds busy errors and `.lock` files beside the Harness's files — cost if wrong: the lost-update window between a CLI command and the daemon (documented in README) stays.
 - Ruling: the allowed renames are a list in the structural test, by file and count — because marker comments would touch four more production files.
 - Ruling: existing tests are frozen by the gate — because a refactor that needs an old test changed is not behaviour-preserving until a person agrees.
+
+- Ruling: the layer has three forms (`replaceFileSync`, `replaceFile` as before, `replaceFileAsync`) — because one existing test requires the rename to go through `fs.renameSync` and another forbids every blocking call on its path.
+- Ruling: the Windows retry is each caller's choice (`retry: process.platform === "win32"`), wanted for settings.json, models.json, control.token and backend.lock.json — because a save lost to a file the desktop app has open is worse than a pause of at most 630 ms; off for the profile writer and the failure dump, whose tests assert the opposite.
+- Ruling: no persistent goal was created — `create_goal` needs a direct human turn and this work is driven by implementer reports; the gate stays the completion check (`check --attempt` by the lead).
+
+- Ruling: the structural test's known gaps stay — a replace by copy-and-delete is not seen, the four files that hold the listed moves are checked by count and not by meaning, and code outside `src/`, `bin/` and the plugin's `lib/` is not read — because closing them needs a parser, and the reviewer of each later change sees the list.
+- Ruling: the Krea session's error after the last retry keeps the layer's sentence — every reader discards the error's code (traced by S4 and by the review); FIX1 adds `code` and `cause` to it anyway.
+- Ruling: the asynchronous form clears up once where the synchronous one retries — same as before the move for the Krea session and the dump.
+- Note: `test/keywrap-darwin.test.js` (about L156, a 1-second limit for a stand-in program) failed in two of three suite runs of one implementer under a load average of 22–25, and passes alone; not touched by this release.
 
 ## Scout facts the slices rely on (read in the code at `2d13749`)
 

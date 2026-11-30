@@ -108,3 +108,18 @@ test("the files that move things hold exactly the listed number of renames", () 
   }
   assert.deepEqual(counts, MOVES);
 });
+
+// The programs under bin/ and the Harness plugin are outside src/. They replace
+// no file today; if one ever has to, it does so through the layer as well.
+test("nothing under bin/ or the plugin's lib/ names rename or renameSync", () => {
+  const named = [];
+  for (const folder of ["bin", "integrations/dsh-video/lib"]) {
+    for (const file of sources(path.join(SRC, "..", folder))) {
+      const lines = code(fs.readFileSync(file, "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
+      lines.forEach((line, index) => {
+        if (/\brename(Sync)?\b/.test(line)) named.push(`${relative(file)}:${index + 1}`);
+      });
+    }
+  }
+  assert.deepEqual(named, []);
+});
