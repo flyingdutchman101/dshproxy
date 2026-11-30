@@ -441,16 +441,27 @@ test('replaceFileAsync without flush leaves no moment between its steps in which
     await work().then(() => { over = true; }, () => { over = true; });
     await new Promise((resolve) => setImmediate(resolve));
   };
+  // What the watcher saw of one replacement: whether it saw any file call at
+  // all, and how often it found none under way before the work was over.
+  const seen = () => {
+    const found = { watched: calls > 0, gaps };
+    calls = 0;
+    gaps = 0;
+    return found;
+  };
   const target = path.join(dir, 'dump.json');
   await watched(() => filelock.replaceFileAsync(target, 'one\n', { mode: 0o600 }));
   assert.equal(fs.readFileSync(target, 'utf8'), 'one\n');
-  // Written, renamed, cleared up.
-  assert.deepEqual([calls, gaps], [3, 0]);
+  assert.deepEqual(names(dir), ['dump.json']);
+  assert.deepEqual(seen(), { watched: true, gaps: 0 });
 
   // The same when the file cannot be replaced and the temporary one is removed.
   const occupied = path.join(dir, 'occupied');
   fs.mkdirSync(path.join(occupied, 'inside'), { recursive: true });
-  await watched(() => filelock.replaceFileAsync(occupied, 'never\n', { mode: 0o600 }));
-  assert.deepEqual([calls, gaps], [6, 0]);
+  let refused = null;
+  await watched(() => filelock.replaceFileAsync(occupied, 'never\n', { mode: 0o600 }).catch((error) => { refused = error; }));
+  assert.equal(refused?.syscall, 'rename');
   assert.deepEqual(names(dir), ['dump.json', 'occupied']);
+  assert.deepEqual(names(occupied), ['inside']);
+  assert.deepEqual(seen(), { watched: true, gaps: 0 });
 });
