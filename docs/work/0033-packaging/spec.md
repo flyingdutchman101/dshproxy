@@ -25,4 +25,4 @@ What ships in the Windows and macOS kits is decided by one manifest resolved aga
 
 ## Non-goals
 
-An icon generator for the code-drawn marks; unifying the plugin's camera glyph with the app mark; moving `build.ps1`'s list of C# files into the manifest (the compiler fails loudly on a missing one, and R6's structural test checks it); deleting finished specs and ledgers (code comments cite them).
+An icon generator for the code-drawn marks; unifying the plugin's camera glyph with the app mark; moving the C# source list into the manifest: it stays a named list in `package-windows.py` beside `build.ps1`'s (the compiler fails loudly on a missing file, and R6's structural test checks that every `app/*.cs` is named in both); deleting finished specs and ledgers (code comments cite them).

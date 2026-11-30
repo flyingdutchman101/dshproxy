@@ -25,6 +25,8 @@ Next step: S1 (manifest) after R6's merge.
 
 ## Rulings
 
+- Ruling: the Windows C# sources stay a named list in `package-windows.py` — because R6's frozen structural test requires each `app/*.cs` to be named there, and the compiler and that test already catch a missing one; the manifest covers everything else.
+
 - Ruling: the deletions are the user's approval of 30 Nov 00:30 (old screenshots, the superseded Swift prototype, the fake-gateway harness under `docs/work`); the HTML prototype of 0014 is not in it and stays.
 - Ruling: no XCTest or Swift Testing target — the Command Line Tools on the developer Mac (15.3, Swift 5.10) have neither; KitChecks stays, split and documented.
 - Ruling: shipping `app/icon/favicon-32.png` is the one change to the kits' contents (K1).
