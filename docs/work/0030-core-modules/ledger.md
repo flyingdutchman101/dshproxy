@@ -19,7 +19,7 @@
 | S2 verify | done | lead reran: 3 of 5 new tests red on the base (D2, D3, D4; D1 already closed by S1 and pinned at daemon level), 159 pass 0 fail after; `daemon.js` 666 → 484 lines |
 | S4 verify | done | pure move: 135 pass 0 fail (CLI, daemon, video command, self-update command, Antigravity desktop, core writers, structure); `cli.js` 773 → 469 lines; the kit's `status --json` carries `display` |
 | Gate check, KitChecks | open | |
-| Reviews | open | |
+| Reviews | fix round 1 | (a) other model family, diff only (`gemini-4-carbon-high`): 1 major, 1 minor, neither holds (the discovery read already catches a bad file and the old code had no `try` either; `path` is the Windows one on Windows); (b) fresh-context **self-review** that ran the CLI old vs new (byte-identical) and built and loaded the kit: 0 blocker, 0 major, minors. The lead tightened the structural test; the rest in [briefs/FIX1.md](briefs/FIX1.md) |
 | PR, CI, merge | open | |
 
 Next step: S4 (CLI split) on this worktree, rebased onto `main` (`b52aee4`, R3 merged); then gate, reviews, PR.
@@ -27,6 +27,8 @@ Next step: S4 (CLI split) on this worktree, rebased onto `main` (`b52aee4`, R3 m
 ## Slices
 
 ## Rulings
+
+- Ruling (review): when every rung of a lane belongs to a skipped account the gateway uses the whole ladder while status still says "skipped until …" — left; status tells what the breaker decided, the fallback is the gateway's.
 
 - Gate (30 Nov 11:24): `gate-r4` answered "needs a human" for one finding only: the `test/p1-async-worker.test.js` fixture line the user approved at 11:07 (above). All its checks were green. Following the gate's rule (an agreed change of an existing test belongs in a new contract), `gate-r4b.json` was armed on the tree with that change; it protects every test from there on. The structural test's red start is recorded in `gate-r4`'s baseline (30 Nov 10:58: structure red, suite red, syntax green).
 

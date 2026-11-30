@@ -1,0 +1,6 @@
+served by: gemini-4-carbon-high
+
+- `src/daemon/offerings.js` (L53) — **MAJOR**: Unlike `supportsImages` and `accountOf`, `isAvailable` calls `snapshot()` directly instead of `known()`, without a `try/catch`. Scenario: If `discovery.json` is corrupted on disk (or unreadable during a partial write) when the 5-second cache expires or after `invalidate()`, `app.readDiscovery` throws inside `snapshot()`. Every incoming chat request (via `resolve` -> `isAvailable`) and `GET /status` call crashes with an unhandled exception instead of falling back to `availability(...)` or returning unavailable.
+- `src/self-update/desktop-host.js` (L18) — **MINOR**: `windowsPrograms(systemRoot('fallback'))` uses `path` (host OS separators) rather than `path.win32`. Scenario: When `createHost({ platform: 'win32' })` is exercised on macOS/Linux (e.g. cross-platform tests with `SystemRoot='C:\\Windows'`), `powershell()` produces `'C:\\Windows/System32/WindowsPowerShell/v1.0/powershell.exe'` with mixed slashes instead of pure Windows paths.
+
+Focus areas (1), (3), (4), (6): no finding.

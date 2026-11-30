@@ -61,3 +61,42 @@ test("the subscription providers are described in one place", () => {
   assert.ok(fs.existsSync(path.join(SRC, "providers.js")), "src/providers.js exists");
   assert.deepEqual(tables, []);
 });
+
+// Tightened after review. The D5 defect was PowerShell found by its bare name:
+// no source under src/ other than src/platform.js may name the program
+// without its folder, and none reads SystemRoot from the environment to build
+// a path (passing it on to a child, by name, is not building a path).
+test("no source names PowerShell by its bare name, and only src/platform.js reads the system folder from the environment", () => {
+  const found = [];
+  for (const file of sources()) {
+    if (name(file) === "src/platform.js") continue;
+    code(fs.readFileSync(file, "utf8")).forEach((line, index) => {
+      if (/['"`]powershell(\.exe)?['"`]/i.test(line) || /process\.env\.(SystemRoot|SYSTEMROOT|windir|WINDIR)\b/.test(line)) found.push(`${name(file)}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});
+
+// The moved functions may not come back under another form of declaration,
+// and the old cache names may not come back either.
+test("the moved functions and caches do not come back as variables", () => {
+  const daemon = read("src/daemon.js");
+  const cli = read("src/cli.js");
+  const back = [
+    ...daemon.map((line, index) => (/\b(const|let|var)\s+(countRequests|stopWhenIdle|stopNow|imageCache|accountCache|offered|cached)\b/.test(line) ? `src/daemon.js:${index + 1}` : null)),
+    ...cli.map((line, index) => (/\b(const|let|var)\s+(askGateway|askToStop|controlToken|statusJson|printAccounts)\b/.test(line) ? `src/cli.js:${index + 1}` : null))
+  ].filter(Boolean);
+  assert.deepEqual(back, []);
+});
+
+// M6 names models.js and limits.js as well: neither keeps a table keyed by the
+// four providers.
+test("models.js and limits.js keep no table keyed by the subscription providers", () => {
+  const tables = [];
+  for (const relative of ["src/models.js", "src/limits.js"]) {
+    read(relative).forEach((line, index) => {
+      if (/^\s*(codex|claude|antigravity|kimi)\s*:\s*[{"'`]/.test(line)) tables.push(`${relative}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(tables, []);
+});
