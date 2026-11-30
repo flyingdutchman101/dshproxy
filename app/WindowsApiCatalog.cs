@@ -16,7 +16,7 @@ namespace DSHProxy
             var button = new PillButton { Text = "API catalog", AutoSize = true, AccessibleDescription = "Browse API models without enabling routes." };
             button.Click += (s, e) => {
                 using (var catalog = new WindowsApiCatalog(() => running && !VideoSynthetic, refresh => control.Call(
-                    refresh ? "POST" : "GET", refresh ? "models/api-catalog/refresh" : "models/api-catalog", null, 15000)))
+                    refresh ? "POST" : "GET", refresh ? "models/api-catalog/refresh" : "models/api-catalog", null, 15000), display))
                     if (catalog.ShowDialog(this) == DialogResult.Yes) tabs.SelectedIndex = 1; // Chat > API keys
             };
             return button;
@@ -27,6 +27,8 @@ namespace DSHProxy
     {
         private readonly Func<bool> available;
         private readonly Func<bool, Dictionary<string, object>> fetch;
+        // Node's names and sentences for the rows (status --json `display`).
+        private readonly Dictionary<string, object> display;
         private readonly TextBox search = new TextBox { Width = 240, AccessibleName = "Search models, providers, status or regions" };
         private readonly ListView list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false, ShowItemToolTips = true, AccessibleName = "API catalog models" };
         private readonly Button refresh = new Button { Text = "Refresh catalog", AutoSize = true };
@@ -36,9 +38,9 @@ namespace DSHProxy
         private string notice = "";
         private bool busy;
 
-        internal WindowsApiCatalog(Func<bool> available, Func<bool, Dictionary<string, object>> fetch)
+        internal WindowsApiCatalog(Func<bool> available, Func<bool, Dictionary<string, object>> fetch, Dictionary<string, object> display)
         {
-            this.available = available; this.fetch = fetch;
+            this.available = available; this.fetch = fetch; this.display = display;
             Text = "API catalog"; StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
             ClientSize = new Size(930, 475); MinimumSize = new Size(590, 340); AutoScaleMode = AutoScaleMode.Font;
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 1, RowCount = 4 };
@@ -71,7 +73,7 @@ namespace DSHProxy
             try {
                 var snapshot = await Task.Run(() => fetch(force));
                 if (IsDisposed || Disposing) return;
-                var parsed = Items(Json.Get(snapshot, "models")).Select(x => new Entry(Json.Obj(x))).ToList();
+                var parsed = Items(Json.Get(snapshot, "models")).Select(x => new Entry(Json.Obj(x), display)).ToList();
                 var warnings = Strings(Json.Get(snapshot, "warnings")).Where(w => !w.StartsWith("Discovery supports public OpenRouter chat metadata only;", StringComparison.Ordinal));
                 notice = string.Join(Environment.NewLine, warnings.Select(w => "Warning: " + w));
                 entries = parsed;
@@ -102,30 +104,16 @@ namespace DSHProxy
             internal readonly string Id, Guidance;
             internal readonly string[] Cells;
             private readonly string[] terms;
-            private static readonly Dictionary<string,string> Names = new Dictionary<string,string> {
-                {"deepseek","DeepSeek"},{"moonshot","Moonshot AI"},{"zai","Z.ai"},{"qwen","Qwen Cloud"},{"gemini","Google Gemini API"},{"minimax","MiniMax"},{"mistral","Mistral AI"},{"openrouter","OpenRouter"},{"openai","OpenAI"},{"anthropic","Anthropic"},{"google","Google"},{"alibaba","Alibaba"},{"meta-llama","Meta"},{"bytedance","ByteDance"} };
-            private static string LabelFor(string key, string fallback) { string value; return Names.TryGetValue(key, out value) ? value : fallback; }
             private static string Tokens(object value) { return value == null ? "—" : Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("N0", CultureInfo.CurrentCulture); }
-            internal Entry(Dictionary<string,object> row)
+            internal Entry(Dictionary<string,object> row, Dictionary<string,object> display)
             {
                 Id = Json.Get(row,"id") as string; string provider = Json.Get(row,"provider") as string, state = Json.Get(row,"status") as string;
                 if (string.IsNullOrEmpty(Id) || string.IsNullOrEmpty(provider)) throw new FormatException();
-                switch (state) {
-                    case "ready": Guidance = "Ready — available with the current configuration"; break;
-                    case "needsKey": Guidance = "Needs key — add an API key for this provider in API Keys"; break;
-                    case "otherRegion": Guidance = "Other region — configure this provider for a listed region"; break;
-                    case "catalogOnly": Guidance = "Catalog only — not currently available to route"; break;
-                    default: throw new FormatException();
-                }
-                string model = Id.StartsWith(provider + "/", StringComparison.Ordinal) ? Id.Substring(provider.Length + 1) : Id;
-                string via = LabelFor(provider, provider), publisher = LabelFor(provider, "Unknown");
-                if (provider == "openrouter") {
-                    int slash = model.IndexOf('/'); publisher = "Unknown";
-                    if (slash > 0) { string key = model.Substring(0, slash); model = model.Substring(slash + 1);
-                        switch (key) { case "moonshotai": key="moonshot"; break; case "z-ai": key="zai"; break; case "mistralai": key="mistral"; break; case "qwen": key="alibaba"; break; }
-                        publisher = LabelFor(key, key); }
-                } else if (provider == "qwen") publisher = model.StartsWith("glm-", StringComparison.Ordinal) ? "Z.ai" : model.StartsWith("deepseek-", StringComparison.Ordinal) ? "DeepSeek" : model.StartsWith("qwen", StringComparison.Ordinal) ? "Alibaba" : "Unknown";
-                else if (provider == "gemini") publisher = "Google";
+                // A status Node has no sentence for fails the whole catalog, as before.
+                Guidance = DisplayContract.Guidance(display, state);
+                if (Guidance == null) throw new FormatException();
+                string[] names = DisplayContract.ApiNames(display, provider, Id);
+                string model = names[0], publisher = names[1], via = names[2];
                 string[] regions = Strings(Json.Get(row,"regions"));
                 object raw = Json.Get(row,"efforts"); string[] efforts = raw == null ? null : Strings(raw);
                 Cells = new[] {model, publisher, via, Tokens(Json.Get(row,"contextWindow")), Tokens(Json.Get(row,"maxTokens")), efforts == null ? "—" : efforts.Length == 0 ? "none" : string.Join(", ", efforts), Guidance.Split('—')[0].Trim(), regions.Length == 0 ? "—" : string.Join(", ", regions)};

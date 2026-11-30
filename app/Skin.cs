@@ -51,10 +51,12 @@ namespace DSHProxy
         public static readonly Color Bad = Hex("#F27C6C");
         public static readonly Color BadDim = Hex("#3A1A18");
 
-        public static Color ForLeft(double left)
+        // The colour of a limit's level (DisplayContract.LimitLevel): where it
+        // turns is Node's to say, not this file's.
+        public static Color ForLevel(string level)
         {
-            if (left <= 10) return Bad;
-            if (left <= 30) return Warn;
+            if (level == DisplayContract.Critical) return Bad;
+            if (level == DisplayContract.Low) return Warn;
             return Ok;
         }
 

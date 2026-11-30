@@ -498,6 +498,7 @@ namespace DSHProxy
     internal sealed class Meter : System.Windows.Forms.Control
     {
         private double left;
+        private Color fillColor = Theme.Ok;
 
         public Meter()
         {
@@ -512,6 +513,13 @@ namespace DSHProxy
             set { left = Math.Max(0, Math.Min(100, value)); Invalidate(); }
         }
 
+        // The colour of the bar, set by the page from the limit's level.
+        public Color Fill
+        {
+            get { return fillColor; }
+            set { fillColor = value; Invalidate(); }
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -521,7 +529,7 @@ namespace DSHProxy
             var width = (float)((Width - 1) * left / 100.0);
             if (width >= 2)
             {
-                var color = Theme.ForLeft(left);
+                var color = fillColor;
                 using (var fill = new LinearGradientBrush(new RectangleF(0, 0, Math.Max(width, 2), Height), ControlPaint.Dark(color, 0.25f), color, LinearGradientMode.Horizontal)) FillRounded(e.Graphics, fill, new RectangleF(0, 0, width, Height - 1));
             }
         }
@@ -544,6 +552,7 @@ namespace DSHProxy
     {
         private readonly GatewayControl control;
         private readonly ArrayList providers;
+        private readonly Dictionary<string, object> display;
         private readonly Panel body = Glass.Make(new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 18, 22, 14) }, 24, true);
         private readonly Panel holder = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 14, 14, 0) };
         private readonly FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 62, Padding = new Padding(14, 12, 14, 10) };
@@ -558,7 +567,8 @@ namespace DSHProxy
         public bool AddedAntigravity { get; private set; }
 
         // The services the gateway can sign in to, used when the status has not
-        // been read yet.
+        // been read yet. Kept because without it the dialog would then be empty;
+        // the lines under the tiles come from Node only (display.services).
         private static ArrayList DefaultProviders()
         {
             var list = new ArrayList();
@@ -569,9 +579,10 @@ namespace DSHProxy
             return list;
         }
 
-        public SignInDialog(GatewayControl control, ArrayList providers)
+        public SignInDialog(GatewayControl control, ArrayList providers, Dictionary<string, object> display)
         {
             this.control = control;
+            this.display = display;
             this.providers = providers != null && providers.Count > 0 ? providers : DefaultProviders();
             Text = "Add an account";
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -622,14 +633,6 @@ namespace DSHProxy
             return button;
         }
 
-        private static readonly Dictionary<string, string> Descriptions = new Dictionary<string, string>
-        {
-            { "claude", "Claude Pro or Max. Opens claude.ai." },
-            { "codex", "ChatGPT Plus or Pro. Opens chatgpt.com." },
-            { "antigravity", "Google AI Pro or Ultra. Opens accounts.google.com." },
-            { "kimi", "Kimi Code. You type a short code on kimi.com." }
-        };
-
         private void ShowChoices()
         {
             sessionId = null;
@@ -640,11 +643,10 @@ namespace DSHProxy
                 var provider = Json.Obj(item);
                 var key = Json.Str(Json.Get(provider, "key"));
                 var label = Json.Str(Json.Get(provider, "label"));
-                string description;
-                Descriptions.TryGetValue(key, out description);
+                var description = DisplayContract.ServiceDescription(display, key);
                 var choice = new PillButton
                 {
-                    Text = label + Environment.NewLine + (description ?? ""),
+                    Text = label + Environment.NewLine + description,
                     TextAlign = ContentAlignment.MiddleLeft,
                     Width = 470,
                     Height = 64,
@@ -846,6 +848,11 @@ namespace DSHProxy
         private bool shownOnce;
         private string lastOrigin = "http://127.0.0.1:8417";
         private ArrayList loginProviders = new ArrayList();
+        // Node's names, sentences and thresholds for the pages (`display` in
+        // status --json, read through DisplayContract). Empty until the first
+        // status: every lookup then shows the raw key.
+        private Dictionary<string, object> display = new Dictionary<string, object>();
+        private string displayKey = "";
         private ArrayList providers = new ArrayList();
         private DateTime? limitsAt;
         private readonly HashSet<string> warned = new HashSet<string>();
@@ -1174,7 +1181,11 @@ namespace DSHProxy
                 ShowState("Preview", Theme.Accent);
                 detailLabel.Text = "Sample limits. Nothing is running.";
                 limitsAt = DateTime.Now;
-                ShowLimits(Json.Arr(Json.Get(Json.Obj(Json.Serializer.DeserializeObject(previewLimits)), "accounts")));
+                var sample = Json.Obj(Json.Serializer.DeserializeObject(previewLimits));
+                // No status is read here: where the bars turn colour comes from
+                // a `display` in the sample file, when it has one.
+                ShowDisplay(DisplayContract.Of(sample));
+                ShowLimits(Json.Arr(Json.Get(sample, "accounts")));
                 return;
             }
             if (ReadOnly)
@@ -1376,17 +1387,10 @@ namespace DSHProxy
             editLanes.Click += (s, e) => OpenWindowsLaneEditor();
             var rawLanes = new PillButton { Text = "Open settings.json", AutoSize = true };
             rawLanes.Click += (s, e) => EditSettings();
-            var presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0, 2, 0, 2) };
+            presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0, 2, 0, 2) };
             presetRow.Controls.Add(new GlassLabel { Text = "Routing:", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 11, 10, 0) });
             presetTips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 400 };
-            foreach (var preset in new[] { new[] { "performance", "Max performance" }, new[] { "balanced", "Balanced" }, new[] { "cheap", "Cheap production" } })
-            {
-                var button = new PillButton { Text = preset[1], AutoSize = true, Margin = new Padding(0, 2, 8, 2) };
-                var key = preset[0];
-                button.Click += (s, e) => UsePreset(key, button.Text);
-                presetButtons[key] = button;
-                presetRow.Controls.Add(button);
-            }
+            // The preset buttons come from status --json (ShowPresetButtons).
             var lanesTop = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
             lanesTop.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             // In a table the row follows a label that sizes itself, which a
@@ -2258,6 +2262,7 @@ namespace DSHProxy
             ShowGateway(running);
             SetText(footer, FooterText(Json.Str(Json.Get(status, "home")), cli.Root, BuildInfo.Stamp));
             loginProviders = Json.Arr(Json.Get(status, "loginProviders"));
+            ShowDisplay(DisplayContract.Of(status));
 
             if (running && !wasRunning) LoadLimits(false);
             // That the gateway went down is said on the accounts page by
@@ -2355,6 +2360,27 @@ namespace DSHProxy
             }
             profilesList.EndUpdate();
             }
+        }
+
+        // Takes Node's names and thresholds from a status. The rows built
+        // before they arrived (the Krea row, the video lists, the limit cards)
+        // are shown again with them; the other lists are filled from the same
+        // status right after.
+        private void ShowDisplay(Dictionary<string, object> next)
+        {
+            var print = Json.Serializer.Serialize(next);
+            if (print == displayKey) return;
+            displayKey = print;
+            display = next;
+            accountsKey = "";
+            modelsKey = "";
+            if (kreaRow != null)
+            {
+                kreaRow.SubItems[0].Text = DisplayContract.RouteName(display, KreaRoute);
+                kreaRow.SubItems[1].Text = DisplayContract.Units(display, KreaRoute);
+            }
+            FillVideoKeys();
+            if (videoModels != null || videoError != null) FillVideo();
         }
 
         private static string RegionLabel(Dictionary<string, object> provider, string regionKey)
@@ -2627,10 +2653,17 @@ namespace DSHProxy
             // The third column is the same width in every card, so the bars
             // end at one line down the page whatever buttons a card has.
             foreach (var built in cards) built.ColumnStyles[2] = new ColumnStyle(SizeType.Absolute, widestThird);
-            SetLowest(lowestText ?? "", lowestText == null ? Theme.Muted : Theme.ForLeft(lowest));
+            SetLowest(lowestText ?? "", lowestText == null ? Theme.Muted : LimitColour(lowest));
             // The cards are docked, so they are as wide as the page: the
             // column keeps them from stretching across a wide monitor.
             accountsPanel.ResumeLayout();
+        }
+
+        // Green, amber or red for how much of a limit is left, where Node says
+        // a limit turns (display.limits).
+        private Color LimitColour(double left)
+        {
+            return Theme.ForLevel(DisplayContract.LimitLevel(display, left));
         }
 
         // The second status line of the header. In a short window it shares a
@@ -2739,8 +2772,8 @@ namespace DSHProxy
                 card.Controls.Add(new GlassLabel { Text = Json.Str(Json.Get(w, "title")), AutoSize = true, Margin = new Padding(0, 4, 0, 4), Font = windowFont, ForeColor = reported ? Theme.Text : Theme.Muted }, 0, row);
                 if (reported)
                 {
-                    card.Controls.Add(new Meter { LeftPercent = left, Dock = DockStyle.Fill }, 1, row);
-                    var resetLine = new GlassLabel { Text = string.Format("{0:0}% left \u00B7 {1}", left, Format.Reset(Json.Str(Json.Get(w, "resetsAt")))), AutoSize = true, MinimumSize = new Size(330, 0), ForeColor = Theme.ForLeft(left), Margin = new Padding(0, 4, 0, 4) };
+                    card.Controls.Add(new Meter { LeftPercent = left, Fill = LimitColour(left), Dock = DockStyle.Fill }, 1, row);
+                    var resetLine = new GlassLabel { Text = string.Format("{0:0}% left \u00B7 {1}", left, Format.Reset(Json.Str(Json.Get(w, "resetsAt")))), AutoSize = true, MinimumSize = new Size(330, 0), ForeColor = LimitColour(left), Margin = new Padding(0, 4, 0, 4) };
                     third = Math.Max(third, Math.Max(resetLine.MinimumSize.Width, resetLine.PreferredSize.Width) + resetLine.Margin.Horizontal);
                     card.Controls.Add(resetLine, 2, row);
                 }
@@ -2857,7 +2890,7 @@ namespace DSHProxy
                 Msg.Show(this, "Start the gateway first. Sign-in runs through it.", "Add account", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            using (var dialog = new SignInDialog(control, loginProviders))
+            using (var dialog = new SignInDialog(control, loginProviders, display))
             {
                 dialog.ShowDialog(this);
                 if (dialog.SignedInAs != null)
@@ -2904,7 +2937,7 @@ namespace DSHProxy
                     }
                     // Every use goes through the danger zone, even when ChatGPT
                     // did not name the credit it would spend.
-                    var chosen = ResetDialog.Choose(this, label, email, credits, windows, Math.Max(count, credits.Count));
+                    var chosen = ResetDialog.Choose(this, label, email, credits, windows, Math.Max(count, credits.Count), display);
                     if (chosen == null) return;
                     ConsumeReset(file, Json.Str(Json.Get(chosen, "id")), Guid.NewGuid().ToString());
                 }));
@@ -2980,8 +3013,35 @@ namespace DSHProxy
         private readonly Dictionary<string, Button> presetButtons = new Dictionary<string, Button>();
         private readonly Label presetNote = new GlassLabel { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 6, 0, 2) };
         private ToolTip presetTips;
+        private FlowLayoutPanel presetRow;
+        private string presetsKey = "";
         private string activePreset = "";
         private ArrayList routingPresets = new ArrayList();
+
+        // One button for each routing preset Node lists, in its order and with
+        // its label. Made again only when that list changes.
+        private void ShowPresetButtons(List<KeyValuePair<string, string>> presets)
+        {
+            var print = new StringBuilder();
+            foreach (var preset in presets) print.Append(preset.Key).Append('\u0001').Append(preset.Value).Append('\u0002');
+            if (print.ToString() == presetsKey) return;
+            presetsKey = print.ToString();
+            foreach (var old in presetButtons.Values)
+            {
+                presetTips.SetToolTip(old, null);
+                presetRow.Controls.Remove(old);
+                old.Dispose();
+            }
+            presetButtons.Clear();
+            foreach (var preset in presets)
+            {
+                var button = new PillButton { Text = preset.Value, AutoSize = true, Margin = new Padding(0, 2, 8, 2) };
+                var key = preset.Key;
+                button.Click += (s, e) => UsePreset(key, button.Text);
+                presetButtons[key] = button;
+                presetRow.Controls.Add(button);
+            }
+        }
 
         // Shows which routing preset the ladders are, and what it does.
         private void ShowRouting(Dictionary<string, object> routing)
@@ -2992,6 +3052,7 @@ namespace DSHProxy
             var active = Json.Obj(Json.Get(routing, "active"));
             activePreset = Json.Str(Json.Get(active, "name"));
             routingPresets = Json.Arr(Json.Get(routing, "presets"));
+            ShowPresetButtons(DisplayContract.Presets(new Dictionary<string, object> { { "routing", routing } }));
             foreach (var pair in presetButtons)
             {
                 if (pair.Key == activePreset) Skin.Primary(pair.Value);
@@ -3018,7 +3079,7 @@ namespace DSHProxy
                 Msg.Show(this, "Start the gateway first.", "Routing preset", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            var answer = Msg.Show(this, string.Format("Use the {0} routing preset?\n\nThis replaces the ladders of all five lanes. You can switch back or edit them at any time.", label), "Routing preset", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            var answer = Msg.Show(this, string.Format("Use the {0} routing preset?\n\nThis replaces the ladders of all lanes. You can switch back or edit them at any time.", label), "Routing preset", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
             ControlInBackground("lanes/preset", new Dictionary<string, object> { { "name", name } }, result =>
             {
@@ -3029,11 +3090,6 @@ namespace DSHProxy
         }
 
         // ---------- models ----------
-
-        private static readonly Dictionary<string, string> ServiceLabels = new Dictionary<string, string>
-        {
-            { "claude", "Claude" }, { "codex", "ChatGPT" }, { "antigravity", "Gemini (Google)" }, { "kimi", "Kimi" }
-        };
 
         private static string Tokens(double value)
         {
@@ -3075,22 +3131,8 @@ namespace DSHProxy
                 modelTicks[Json.Str(Json.Get(m, "id"))] = offered;
                 var efforts = new List<string>();
                 foreach (var e in Json.Arr(Json.Get(m, "efforts"))) efforts.Add(Json.Str(e));
-                string label;
-                switch (reason)
-                {
-                    case "new": label = "NEW \u00B7 found automatically"; break;
-                    case "known": label = "Offered"; break;
-                    case "switched on": label = "Offered (you switched it on)"; break;
-                    case "switched off": label = "Off (you switched it off)"; break;
-                    case "older generation": label = "Hidden: older generation"; break;
-                    case "retired": label = "Hidden: no longer served"; break;
-                    case "not a chat model": label = "Hidden: not a chat model"; break;
-                    case "not in the catalog": label = "Hidden: no details known"; break;
-                    default: label = reason; break;
-                }
-                string service;
-                ServiceLabels.TryGetValue(Json.Str(Json.Get(m, "account")), out service);
-                if (service == null) service = Json.Str(Json.Get(m, "account"));
+                var label = DisplayContract.Reason(display, reason);
+                var service = DisplayContract.ServiceName(display, Json.Str(Json.Get(m, "account")));
                 var known = Json.Str(Json.Get(m, "name"));
                 var row = new ListViewItem(new[]
                 {
@@ -3526,9 +3568,10 @@ namespace DSHProxy
                 layout.Controls.Add(keys);
                 layout.Controls.Add(BuildProviderPickerControls("voice"));
                 layout.Controls.Add(OfficialBrowserLink("Browse ElevenLabs voice library", "https://elevenlabs.io/app/voice-library"));
+                // The models and what each does come from `dshproxy voice list`,
+                // read when the page is first shown (see below).
                 var model = new ComboBox { Width = 590, DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = "Voice model" };
-                model.Items.AddRange(new object[] { "eleven_v4", "eleven_v4_turbo", "eleven_flash_v2_5", "eleven_flash_v2", "scribe_v3", "scribe_v3_live", "scribe_v2_medical", "eleven_multilingual_sts_v2" });
-                model.SelectedIndex = 0;
+                var operations = new Dictionary<string, string>(StringComparer.Ordinal);
                 layout.Controls.Add(model);
                 layout.Controls.Add(new GlassLabel { Text = "Speaker / voice ID (separate from model; not needed for transcription)", AutoSize = true });
                 var speaker = new TextBox { Width = 590, AccessibleName = "Speaker voice ID" }; layout.Controls.Add(speaker);
@@ -3541,18 +3584,50 @@ namespace DSHProxy
                 var save = new PillButton { Text = "Choose output…", AutoSize = true };
                 save.Click += (s, e) => { using (var picker = new SaveFileDialog()) if (picker.ShowDialog(this) == DialogResult.OK) output.Text = picker.FileName; }; layout.Controls.Add(save);
                 var status = new GlassLabel { Width = 590, Height = 48, Text = "Nothing has been sent." }; layout.Controls.Add(status);
-                var submit = Skin.Primary(new PillButton { Text = "Review paid request…", AutoSize = true }); layout.Controls.Add(submit);
+                // Nothing can be sent until there is a model to send it to.
+                var submit = Skin.Primary(new PillButton { Text = "Review paid request…", AutoSize = true, Enabled = false }); layout.Controls.Add(submit);
                 var voiceBusy = false;
                 model.SelectedIndexChanged += (s, e) => {
                     var id = (string)model.SelectedItem;
-                    speaker.Enabled = !id.StartsWith("scribe_", StringComparison.Ordinal);
-                    status.Text = id == "scribe_v3_live" ? "Raw PCM16 little-endian mono 16 kHz input; 2 to 30 seconds. No speaker ID." : id == "scribe_v2_medical" ? "Medical use requires appropriate agreements / BAA for PHI. Provider retention defaults apply; no compliance guarantee." : "Nothing has been sent.";
+                    if (id == null) return;
+                    var operation = operations[id];
+                    // Transcription takes no speaker; text to speech and voice changing do.
+                    speaker.Enabled = operation != "transcribe" && operation != "live";
+                    status.Text = operation == "live" ? "Raw PCM16 little-endian mono 16 kHz input; 2 to 30 seconds. No speaker ID." : id.IndexOf("_medical", StringComparison.Ordinal) >= 0 ? "Medical use requires appropriate agreements / BAA for PHI. Provider retention defaults apply; no compliance guarantee." : "Nothing has been sent.";
+                };
+                // `voice list` only reads Node's catalog: no key, no request, no
+                // configuration, so a preview window runs it too. A failed read
+                // is tried again the next time the page is shown.
+                var listed = false;
+                page.VisibleChanged += (s, e) => {
+                    if (!page.Visible || listed || !IsHandleCreated) return;
+                    listed = true;
+                    ThreadPool.QueueUserWorkItem(_ => {
+                        List<KeyValuePair<string, string>> models = null;
+                        try {
+                            var reply = cli.Run(new[] { "voice", "list" }, null, 30000);
+                            if (reply.Code == 0) models = DisplayContract.VoiceModels(reply.Out);
+                        }
+                        catch (Exception) { models = null; }
+                        try { BeginInvoke(new Action(() => {
+                            model.Items.Clear(); operations.Clear();
+                            if (models == null || models.Count == 0) {
+                                listed = false; submit.Enabled = false;
+                                status.Text = "The voice models could not be read from DSHProxy, so none is offered.";
+                                return;
+                            }
+                            foreach (var pair in models) { operations[pair.Key] = pair.Value; model.Items.Add(pair.Key); }
+                            submit.Enabled = true;
+                            model.SelectedIndex = 0;
+                        })); } catch (InvalidOperationException) { }
+                    });
                 };
                 submit.Click += (s, e) => {
                     if (voiceBusy) return;
                     if (VideoSynthetic) { status.Text = "Preview mode: nothing was sent."; return; }
                     var id = (string)model.SelectedItem;
-                    var operation = id == "scribe_v3_live" ? "live" : id.StartsWith("scribe_", StringComparison.Ordinal) ? "transcribe" : id == "eleven_multilingual_sts_v2" ? "change" : "tts";
+                    if (id == null) return;
+                    var operation = operations[id];
                     if (!File.Exists(input.Text) || !Path.IsPathRooted(output.Text) || File.Exists(output.Text) || (operation != "transcribe" && operation != "live" && !Regex.IsMatch(speaker.Text, "^[A-Za-z0-9_-]{1,128}$"))) { status.Text = "Choose an existing input, a new absolute output path, and a speaker ID when required."; return; }
                     voiceBusy = true; layout.Enabled = false;
                     if (Msg.Show(this, "Send " + input.Text + " to ElevenLabs using " + id + "?\n\nCharges depend on your account. This is not a price quote. No automatic retry. Output: " + output.Text, "Paid voice request", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { voiceBusy = false; layout.Enabled = true; return; }
@@ -3722,8 +3797,8 @@ namespace DSHProxy
             // Accounts: the one signed-in video service. Its state comes from
             // the separate Krea helper when the page opens, never on a timer.
             SetUpVideoList(videoAccountsList, "Video accounts: Krea sign-in state", new[] { "Service", "Billed in", "Sign-in", "State" }, new[] { 200, 184, 126, 270 });
-            VideoLogos(videoAccountsList, "krea");
-            kreaRow = new ListViewItem(new[] { VideoSettings.RouteName("krea"), VideoSettings.Units("krea"), "In your browser", "Not read yet" }) { ForeColor = Theme.Muted, ImageKey = VideoLogoKey(videoAccountsList, "krea") };
+            VideoLogos(videoAccountsList, KreaRoute);
+            kreaRow = new ListViewItem(new[] { DisplayContract.RouteName(display, KreaRoute), DisplayContract.Units(display, KreaRoute), "In your browser", "Not read yet" }) { ForeColor = Theme.Muted, ImageKey = VideoLogoKey(videoAccountsList, KreaRoute) };
             videoAccountsList.Items.Add(kreaRow);
             kreaSignIn = Skin.Primary(new PillButton { Text = "Sign in to Krea...", AutoSize = true });
             kreaSignIn.Click += (s, e) => KreaSignIn();
@@ -3895,13 +3970,12 @@ namespace DSHProxy
                 else foreach (var model in videoModels)
                 {
                     var state = !model.Enabled ? "Off" : model.HasRoute ? "Enabled" : "No valid route";
-                    string logo;
-                    var company = VideoSettings.Company(model.Id, out logo);
-                    videoModelsList.Items.Add(new ListViewItem(new[] { model.Id, company, VideoRouteCell(model), model.HasRoute ? VideoSettings.Units(model.Route) : "", state })
+                    var company = DisplayContract.Company(display, model.Id);
+                    videoModelsList.Items.Add(new ListViewItem(new[] { model.Id, company, VideoRouteCell(model), model.HasRoute ? DisplayContract.Units(display, model.Route) : "", state })
                     {
                         Checked = model.Enabled,
                         Tag = model,
-                        ImageKey = VideoLogoKey(videoModelsList, logo),
+                        ImageKey = VideoLogoKey(videoModelsList, VideoSettings.CompanyLogo(company)),
                         ForeColor = !model.Enabled ? Theme.Muted : model.HasRoute ? Theme.Text : Theme.Warn
                     });
                 }
@@ -3924,12 +3998,11 @@ namespace DSHProxy
                         lanes++;
                         if (model.HasRoute) enabled.Add(model.Id + " on " + model.Route);
                         else unrouted.Add(model.Id);
-                        string logo;
-                        var company = VideoSettings.Company(model.Id, out logo);
-                        videoLanesList.Items.Add(new ListViewItem(new[] { model.Id, company, VideoRouteCell(model), model.HasRoute ? VideoSettings.Units(model.Route) : "Choose a billing route" })
+                        var company = DisplayContract.Company(display, model.Id);
+                        videoLanesList.Items.Add(new ListViewItem(new[] { model.Id, company, VideoRouteCell(model), model.HasRoute ? DisplayContract.Units(display, model.Route) : "Choose a billing route" })
                         {
                             Tag = model,
-                            ImageKey = VideoLogoKey(videoLanesList, logo),
+                            ImageKey = VideoLogoKey(videoLanesList, VideoSettings.CompanyLogo(company)),
                             ForeColor = model.HasRoute ? Theme.Text : Theme.Warn,
                             Selected = model.Id == selectedId
                         });
@@ -3971,11 +4044,11 @@ namespace DSHProxy
 
         // The route of a model as the lists show it. A model without a route,
         // or with one DSHProxy does not allow for it, is never shown as ready.
-        private static string VideoRouteCell(VideoSettings.Model model)
+        private string VideoRouteCell(VideoSettings.Model model)
         {
             if (model.Route.Length == 0) return "Not configured";
             if (!model.HasRoute) return "Not allowed: " + (model.Route.Length > 40 ? model.Route.Substring(0, 39) + "\u2026" : model.Route);
-            return VideoSettings.RouteName(model.Route);
+            return DisplayContract.RouteName(display, model.Route);
         }
 
         // Runs one video settings command off the UI thread. DSHProxy does not
@@ -4131,7 +4204,7 @@ namespace DSHProxy
                 Msg.Show(this, "DSHProxy lists no allowed billing route for " + model.Id + ", so nothing can be saved for it.", "Video", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            var route = RouteDialog.Ask(this, model.Id, model.Routes, model.HasRoute ? model.Route : "", enabled);
+            var route = RouteDialog.Ask(this, model.Id, model.Routes, model.HasRoute ? model.Route : "", enabled, display);
             if (route == null) return;
             if (model.HasRoute && route == model.Route && enabled == model.Enabled) return;
             SaveVideoModel(model, route, enabled);
@@ -4220,6 +4293,8 @@ namespace DSHProxy
         private readonly Label videoAccountsStatus = new GlassLabel { ForeColor = Theme.Muted };
         private readonly Label videoKeysStatus = new GlassLabel { ForeColor = Theme.Muted };
         private ListViewItem kreaRow;
+        // The billing route the Krea sign-in pays for; also the name of its logo.
+        private const string KreaRoute = "krea";
         private Button kreaSignIn;
         private Button kreaSignOut;
         private Button kreaCancel;
@@ -4292,7 +4367,7 @@ namespace DSHProxy
             {
                 foreach (var provider in videoKeys)
                 {
-                    var item = new ListViewItem(new[] { provider.Label, provider.Variable, VideoKeys.Units(provider), VideoKeys.State(provider) }) { Tag = provider, ForeColor = !provider.Saved ? Theme.Muted : provider.Readable ? Theme.Text : Theme.Warn };
+                    var item = new ListViewItem(new[] { provider.Label, provider.Variable, VideoKeys.Units(provider, display), VideoKeys.State(provider) }) { Tag = provider, ForeColor = !provider.Saved ? Theme.Muted : provider.Readable ? Theme.Text : Theme.Warn };
                     videoKeysList.Items.Add(item);
                     if (provider.Id == selectedId) item.Selected = true;
                 }
@@ -5242,57 +5317,17 @@ namespace DSHProxy
             return line.Length > 200 ? line.Substring(0, 199) + "\u2026" : line;
         }
 
-        public static string RouteLabel(string route)
-        {
-            switch (route)
-            {
-                case "krea": return "Krea workspace";
-                case "videorouter": return "VideoRouter";
-                case "videorouter-replicate": return "VideoRouter (Replicate)";
-                case "kovapi": return "KovAPI";
-                case "callirra": return "Callirra";
-                case "elevenlabs": return "ElevenLabs";
-                case "yotta": return "Yotta Labs";
-                default: return route;
-            }
-        }
-
-        // The label of a route with its exact name, which is what is saved.
-        public static string RouteName(string route)
-        {
-            var label = RouteLabel(route);
-            return label == route ? route : label + " \u00B7 " + route;
-        }
-
-        // The logos Company can name.
+        // The company logos in app/logos. Route labels, units and companies
+        // are Node's (DisplayContract); only the pictures are the app's.
         public static readonly string[] CompanyLogos = { "alibaba", "minimax", "bytedance" };
 
-        // The company behind a model, and the name of its logo in app/logos.
-        // The logo is the mark of the company, not a mark of the model. Both
-        // are "" for a model this app does not know, which is then shown in
-        // text alone.
-        public static string Company(string model, out string logo)
+        // The logo of a company Node names (display.video.models[id].company),
+        // or "" when the app has none, and the company is shown in text alone.
+        // The logo is the mark of the company, not a mark of the model.
+        public static string CompanyLogo(string company)
         {
-            logo = "";
-            if (model == "wan-3.0") { logo = "alibaba"; return "Alibaba"; }
-            if (model == "minimax-h3") { logo = "minimax"; return "MiniMax"; }
-            if (model.StartsWith("seedance-", StringComparison.Ordinal)) { logo = "bytedance"; return "ByteDance"; }
-            return "";
-        }
-
-        // What a route bills in. The app never converts between them.
-        public static string Units(string route)
-        {
-            switch (route)
-            {
-                case "krea": return "workspace compute units";
-                case "callirra": return "plan credits";
-                case "videorouter":
-                case "videorouter-replicate":
-                case "yotta":
-                case "kovapi": return "US dollars";
-                default: return "units not known to this app";
-            }
+            var name = (company ?? "").ToLowerInvariant();
+            return Array.IndexOf(CompanyLogos, name) >= 0 ? name : "";
         }
 
         // Made-up settings for a preview window, in the shape the command
@@ -5471,9 +5506,9 @@ namespace DSHProxy
             return provider.InEnvironment ? text + " \u00B7 also set in the environment" : text;
         }
 
-        public static string Units(Provider provider)
+        public static string Units(Provider provider, Dictionary<string, object> display)
         {
-            return VideoSettings.Units(provider.Routes.Count > 0 ? provider.Routes[0] : "");
+            return DisplayContract.Units(display, provider.Routes.Count > 0 ? provider.Routes[0] : "");
         }
 
         // A sentence from the command line, for a status line or the log. The
@@ -6965,7 +7000,7 @@ namespace DSHProxy
     // preselected for a model that has no route yet: the app never picks one.
     internal static class RouteDialog
     {
-        public static string Ask(IWin32Window owner, string model, List<string> routes, string current, bool enabled)
+        public static string Ask(IWin32Window owner, string model, List<string> routes, string current, bool enabled, Dictionary<string, object> display)
         {
             using (var form = new Form())
             {
@@ -6981,7 +7016,7 @@ namespace DSHProxy
                 var combo = new ComboBox { Left = 20, Top = 50, Width = 460, DropDownStyle = ComboBoxStyle.DropDownList, TabIndex = 0, AccessibleName = "Billing route for " + model };
                 foreach (var route in routes)
                 {
-                    combo.Items.Add(new Choice(route, VideoSettings.RouteName(route) + (route == "elevenlabs" ? " (setup only if unpriced)" : "") + " \u00B7 billed in " + VideoSettings.Units(route)));
+                    combo.Items.Add(new Choice(route, DisplayContract.RouteName(display, route) + (route == "elevenlabs" ? " (setup only if unpriced)" : "") + " \u00B7 billed in " + DisplayContract.Units(display, route)));
                     if (route == current) combo.SelectedIndex = combo.Items.Count - 1;
                 }
                 var note = new GlassLabel
@@ -7012,7 +7047,7 @@ namespace DSHProxy
     {
         private const string Phrase = "RESET";
 
-        public static Dictionary<string, object> Choose(IWin32Window owner, string label, string email, ArrayList credits, ArrayList windows, int available)
+        public static Dictionary<string, object> Choose(IWin32Window owner, string label, string email, ArrayList credits, ArrayList windows, int available, Dictionary<string, object> display)
         {
             using (var form = new Form())
             {
@@ -7048,7 +7083,7 @@ namespace DSHProxy
                     var w = Json.Obj(item);
                     if (Json.Get(w, "reported") is bool && !Json.Bool(w, "reported")) continue;
                     var left = Json.Num(w, "leftPercent", 0);
-                    body.Controls.Add(new GlassLabel { Text = string.Format("Now: {0} {1:0}% left \u00B7 {2}", Json.Str(Json.Get(w, "title")), left, Format.Reset(Json.Str(Json.Get(w, "resetsAt")))), AutoSize = true, ForeColor = Theme.ForLeft(left), Margin = new Padding(0, 0, 0, 2) });
+                    body.Controls.Add(new GlassLabel { Text = string.Format("Now: {0} {1:0}% left \u00B7 {2}", Json.Str(Json.Get(w, "title")), left, Format.Reset(Json.Str(Json.Get(w, "resetsAt")))), AutoSize = true, ForeColor = Theme.ForLevel(DisplayContract.LimitLevel(display, left)), Margin = new Padding(0, 0, 0, 2) });
                 }
                 body.Controls.Add(new GlassLabel { Text = "Resets you have:", AutoSize = true, Font = Theme.Ui(9.5f, FontStyle.Bold), Margin = new Padding(0, 12, 0, 4) });
 
