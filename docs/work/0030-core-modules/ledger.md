@@ -13,24 +13,23 @@
 |---|---|---|
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
-| S1 verify | open | |
-| S3 verify | open | |
-| S5 verify | done | pure move: the pinning test passed 11/11 before and after; 172 pass 0 fail 1 skipped; `04fd815` |
-| S2 verify | done | lead reran: 3 of 5 new tests red on the base (D2, D3, D4; D1 already closed by S1 and pinned at daemon level), 159 pass 0 fail after; `daemon.js` 666 → 484 lines |
+| S1 verify | done | lead reran: 4 of 5 new tests red on the base, 154 pass 0 fail after; `4a98ef3` |
+| S3 verify | done | lead reran: the D5 test red on the base (bare `powershell.exe` three times), 199 pass 0 fail 4 skipped after; `8c10941` |
+| S5 verify | open | |
+| S2 verify | open | |
 | S4 verify | open | |
 | Gate check, KitChecks | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
 
-Next step: dispatch S1, S3, S5.
+Next step: collect S5 (worktree `r4-s5-providers`) and S2 (this worktree); then S4 after R3 is merged.
 
 ## Slices
 
 ## Rulings
 
-- Ruling (S5): differences between modules kept as they were, not decided: Kimi model owners (`models.js` accepts moonshot|kimi, `trial.js` only moonshot), CLI aliases accepted by the CLI but not by the browser sign-in, provider order differs between login/trial and accounts. Candidates for a later decision.
-- Ruling (S5): `daemon.js`'s literal "antigravity" and `catalog.js`'s per-model account stay — outside this release's criteria.
-- Ruling (S2): offerings are worked out lazily (not seeded from the start snapshot), `invalidate()` also re-reads the accounts, and while a snapshot cannot be built the image and account answers are tried again on each call — accepted.
+- **Human approval (30 Nov 11:07):** one existing test line changed — `test/p1-async-worker.test.js` L190 also copies `src/platform.js` into its fake install, because the self-updater now loads it at start (D5). The user chose this over keeping PowerShell paths inside `src/self-update/`. No assertion changed. The gate will report this line as needing a human; this entry is that approval.
+- Ruling (S3): `paid-process` now throws its TypeError for an empty or relative `SystemRoot` too, not only an unset one (stricter, pinned behaviour still holds).
 
 - Ruling: the account breaker moving into failover is not behaviour-preserving on purpose — clearing failover (after a sign-in, removal, reset) now clears it too (D1).
 - Ruling: each platform caller keeps its own policy for a missing `SystemRoot` — because the fallback to `C:\Windows` (secrets, supervisor, install, bundle) and the strict checks (Krea helper, paid process, Antigravity setup) are each pinned or deliberate; `src/platform.js` offers the three policies, it does not pick one.
