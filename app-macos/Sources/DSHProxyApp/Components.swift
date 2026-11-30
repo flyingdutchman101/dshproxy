@@ -275,12 +275,3 @@ extension View {
     func pagePadding() -> some View { modifier(PagePadding()) }
 }
 
-/// The app icon artwork (1024 canvas, macOS icon grid), drawn with shapes only so that
-/// ImageRenderer can draw it for the .icns made by build.sh.
-struct AppIconArt: View {
-    var body: some View {
-        AppMark(size: 824)
-            .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
-            .frame(width: 1024, height: 1024)
-    }
-}
