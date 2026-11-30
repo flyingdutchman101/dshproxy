@@ -372,7 +372,7 @@ CLI equivalents: `dshproxy research search --query "running shoes" --confirm-cre
 Compared with VeryCuteDroidProxy, DSHProxy leaves these out:
 
 - Factory Droid model sync, Factory modes and the Workstream manager
-- An installer: the desktop apps (a window and a tray or menu-bar icon, see [Windows app](#windows-app) and [macOS](#macos)) are built from a checkout or come in a ZIP kit that you extract; neither is signed with a developer certificate
+- An installer: the desktop apps (a window and a tray or menu-bar icon, see [Windows app](#windows-app) and [macOS](#macos)) are built from a checkout or come in a ZIP kit. The macOS kit holds the built app. The Windows kit holds the sources: after extracting it you run `Build-Windows.cmd`, which installs the dependencies and compiles the app (in a kit built by CI it keeps the app CI compiled). Neither app is signed with a developer certificate
 - Auto routing by task type, and routing by remaining quota or weekly pace
 - Routing that uses the remaining limits (limits are shown, not yet used to pick a model)
 - Voice generation and video generation through chat lanes

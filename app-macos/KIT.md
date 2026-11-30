@@ -28,9 +28,11 @@ Each check prints one line (`ok    <name> (<seconds> s)` or `FAIL  <name>: <why>
 (`53 checks ran.`, or with a word `4 of 53 checks ran (names containing "IdleStop").`) and last, always,
 `N passed, M failed`, which CI and tools read. The exit code is 0 when every check that ran passed, 1 when one
 failed or when the word matched no check name (so a mistyped word is not a green run), 2 for more than one argument.
-The word is matched anywhere in the name, ignoring case: the names start with their subject
-(`Locations:`, `CommandRunner:`, `Mapping:`, `Antigravity CLI`, `Voice:`, `Display contract:` …), so a subject
-name runs that subject. A full run takes about 40 s, most of it the GatewayProcess check that waits out a
+The word is matched anywhere in a check's name, ignoring case; it selects checks, not files. The names
+start with their subject (`Locations:`, `CommandRunner:`, `Mapping:`, `Antigravity CLI`, `Voice:`,
+`Display contract:` …), and a file can hold checks of several subjects: `KitChecks Mapping` runs the 10 checks
+named `Mapping: …`, not the 23 in `Mapping.swift`, which also holds the `Antigravity CLI`, `Provider picker`,
+`Voice` and one `Locations` check. A full run takes about 40 s, most of it the GatewayProcess check that waits out a
 gateway ignoring SIGTERM.
 
 | File | Section | Checks |

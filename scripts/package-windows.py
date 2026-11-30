@@ -5,6 +5,7 @@ No network, dependencies, checkout, npm install, or executable discovery. Window
 users extract the kit and run Build-Windows.cmd; only CI explicitly supplies a PE.
 """
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -12,12 +13,14 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_ICON = '8edf565731e7fe24d8d489807c8f4df9f115713fe46d2fe0d7beb259b6ebedff'
 MANIFEST = ROOT/'scripts/kit-manifest.json'
+KIT_FILES = ROOT/'scripts/kit-files.txt'
 REGULAR = ('100644', '100755')
 # The Windows C# sources stay a named list beside app/build.ps1's: the compiler
 # fails on a missing file, and test/structure-desktop.test.js checks that every
@@ -28,6 +31,16 @@ app/MainForm.Models.cs app/MainForm.Pickers.cs app/MainForm.Video.cs app/MainFor
 app/MainForm.Krea.cs app/MainForm.Restart.cs app/MainForm.Setup.cs app/VideoSettings.cs
 app/HarnessSetup.cs app/Krea.cs app/GatewayStatus.cs app/IdleStop.cs app/Dialogs.cs app/Skin.cs
 app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/DisplayContract.cs'''.split()
+# Written into the Windows kit under another name, from these tracked files.
+RENAMED = {'Build-Windows.cmd': 'scripts/Build-Windows.cmd', 'START-HERE.txt': 'scripts/WINDOWS-QUICKSTART.txt'}
+# No test, fixture, secret, evidence file or script enters a kit, whatever the
+# manifest says. Compared without regard to case; a match stops the build.
+REFUSED_FOLDERS = {'test', 'tests', 'testing', '__tests__', '__mocks__', 'fixtures', 'snapshots',
+                   'evidence', 'docs', 'node_modules', 'scripts'}  # and any folder or file starting with '.'
+REFUSED_NAMES = ('*.spec.*', '*.test.*', '*fixture*', '*secret*', '*credential*', '*.env*', '*.pem', '*.key')
+# Reviewed one by one: a shipped module whose name, not its content, matches a
+# refused name. src/secrets.js stores and wraps the user's keys; it holds none.
+REVIEWED_NAMES = {'src/secrets.js'}
 
 
 def glob(pattern):
@@ -49,6 +62,13 @@ def matches(name, patterns):
     return any(glob(p).match(name) for p in patterns)
 
 
+def refused(name):
+    parts = name.lower().split('/')
+    if any(part.startswith('.') or part in REFUSED_FOLDERS for part in parts):
+        return True
+    return name not in REVIEWED_NAMES and any(fnmatch.fnmatchcase(parts[-1], p) for p in REFUSED_NAMES)
+
+
 def index():
     """Git's index as {path: mode}; refuses unmerged entries."""
     rows = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--stage', '-z']).decode().split('\0')
@@ -63,27 +83,73 @@ def index():
 
 
 def kit(macos=False, modes=None):
-    """The tracked paths scripts/kit-manifest.json selects, after its checks.
+    """The tracked paths scripts/kit-manifest.json selects, after the refusals.
 
     The macOS rule is applied when macos is true; the C# list is not included."""
     manifest = json.loads(regular(MANIFEST))
     modes = index() if modes is None else modes
-    names = {n for n in modes if matches(n, manifest['include']) and not matches(n, manifest['exclude'])}
-    if macos:
-        rule = manifest['macos']
-        names = {n for n in names if not matches(n, rule['drop']) or matches(n, rule['keep'])}
+    unmatched = [p for p in manifest['include'] if not any(glob(p).match(n) for n in modes)]
+    if unmatched:
+        raise ValueError(f'Missing tracked release inputs: {unmatched}')
+    names = {n for n in modes if matches(n, manifest['include'])}
+    bad = sorted(n for n in names if refused(n))
+    if bad:
+        raise ValueError(f'Refusing files that must not enter a kit (test, fixture, secret, evidence, script, hidden): {bad}')
     for name in sorted(names):
         if modes[name] not in REGULAR:
             raise ValueError(f'Unmerged or unsupported index entry: {name}')
-        if name not in manifest['exact'] and os.path.splitext(name)[1] not in manifest['extensions']:
-            raise ValueError(f'Refusing a kit file whose extension is not allowed: {name}')
-    exact = {p for p in manifest['include'] if '*' not in p}
     if macos:
-        exact = {n for n in exact if not matches(n, manifest['macos']['drop']) or matches(n, manifest['macos']['keep'])}
-    missing = exact - names
-    if missing:
-        raise ValueError(f'Missing tracked release inputs: {sorted(missing)}')
+        rule = manifest['macos']
+        names = {n for n in names if not matches(n, rule['drop']) or matches(n, rule['keep'])}
     return names
+
+
+def windows(modes=None):
+    """Every file the Windows kit carries, by its name in the kit (without the
+    CI-built executables), mapped to the tracked file it is read from."""
+    modes = index() if modes is None else modes
+    sources = {n: n for n in kit(modes=modes) | set(CSHARP)}
+    sources.update(RENAMED)
+    missing = sorted(n for n in (*CSHARP, *RENAMED.values()) if modes.get(n) not in REGULAR)
+    if missing:
+        raise ValueError(f'Missing tracked release inputs: {missing}')
+    return sources
+
+
+def listed(section):
+    """The [section] lines of scripts/kit-files.txt."""
+    out, current = set(), None
+    for line in regular(KIT_FILES).decode('utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('[') and line.endswith(']'):
+            current = line[1:-1]
+        elif current == section:
+            out.add(line)
+    return out
+
+
+def compare(section, names):
+    """Stops when what the manifest resolves differs from scripts/kit-files.txt."""
+    expected = listed(section)
+    added, missing = sorted(set(names) - expected), sorted(expected - set(names))
+    if added or missing:
+        raise ValueError(f'The {section} kit differs from scripts/kit-files.txt: added {added}, missing {missing}. '
+                         'If that is intended, run python3 scripts/package-windows.py --update-list and commit the diff.')
+
+
+def update_list():
+    modes = index()
+    text = ['# Every file each kit carries, one per line, sorted. The packagers stop when what',
+            '# scripts/kit-manifest.json resolves differs from this list. Rewrite it with',
+            '# python3 scripts/package-windows.py --update-list, then review its diff.',
+            '# [windows]: names inside DSHProxy-Windows.zip, without the executables CI adds.',
+            '# [macos]: files copied into DSHProxy.app/Contents/Resources/runtime; package-macos.py',
+            '# adds node_modules/yaml and a stub src/self-update/command.js.',
+            '', '[windows]', *sorted(windows(modes)), '', '[macos]', *sorted(kit(macos=True, modes=modes))]
+    with open(KIT_FILES, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(text) + '\n')
 
 
 def regular(path):
@@ -96,17 +162,14 @@ def regular(path):
 def build(ci_exe=None, ci_guardian=None):
     if bool(ci_exe) != bool(ci_guardian):
         raise ValueError('Supply both CI executables or neither')
-    modes = index()
-    names = kit(modes=modes) | set(CSHARP)
-    missing = {n for n in (*CSHARP, 'scripts/Build-Windows.cmd', 'scripts/WINDOWS-QUICKSTART.txt') if modes.get(n) not in REGULAR}
-    if missing:
-        raise ValueError(f'Missing tracked release inputs: {sorted(missing)}')
-    files = {name: regular(ROOT/name) for name in names}
+    sources = windows()
+    compare('windows', sources)
+    files = {name: regular(ROOT/source) for name, source in sources.items()}
     icon = files['app/icon/DSHProxy.ico']
     if hashlib.sha256(icon).hexdigest() != PUBLIC_ICON:
         raise ValueError('Refusing unrecognized app icon')
-    files['Build-Windows.cmd'] = regular(ROOT/'scripts/Build-Windows.cmd').replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-    files['START-HERE.txt'] = regular(ROOT/'scripts/WINDOWS-QUICKSTART.txt').replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+    for name in RENAMED:
+        files[name] = files[name].replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
     if ci_exe is not None:
         path = Path(ci_exe).absolute()
         if path.name.lower() != 'dshproxy.exe':
@@ -157,5 +220,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ci-exe', help='Explicit trusted public CI build; never taken from PATH or discovered in the checkout')
     parser.add_argument('--ci-guardian', help='Explicit CI-built companion console executable')
+    parser.add_argument('--list', action='store_true', help='Print the files the manifest resolves for the Windows kit; build nothing')
+    parser.add_argument('--update-list', action='store_true', help='Rewrite scripts/kit-files.txt (both kits) from the manifest; build nothing')
     args = parser.parse_args()
-    build(args.ci_exe, args.ci_guardian)
+    try:
+        if args.list:
+            sys.stdout.write(''.join(name + '\n' for name in sorted(windows())))
+        elif args.update_list:
+            update_list()
+            print(f'Wrote {KIT_FILES.relative_to(ROOT).as_posix()}')
+        else:
+            build(args.ci_exe, args.ci_guardian)
+    except ValueError as error:
+        sys.exit(f'package-windows.py: {error}')

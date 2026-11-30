@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline, ad-hoc signed macOS kit. Run on a Mac able to execute the target architecture:
-python3 scripts/package-macos.py [--arch arm64|x86_64]. Requires Apple CLT, Node 22+
+python3 scripts/package-macos.py [--arch arm64|x86_64]. `--list` prints the runtime
+files the manifest resolves, `--check` compares them with scripts/kit-files.txt;
+neither builds nor launches anything. Requires Apple CLT, Node 22+
 and the project's locked YAML already installed. Reads the file list from Git's
 index (scripts/kit-manifest.json); does not use npm or identities.
 """
@@ -13,6 +15,7 @@ import platform
 import plistlib
 import runpy
 import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -29,10 +32,18 @@ def regular(path):
     return path.read_bytes()
 
 
-def payload(runtime):
+def resolve(check=True):
     # scripts/kit-manifest.json with its macOS rule, resolved against Git's index by
-    # the Windows packager's resolver. Loading it does not run the Windows packager.
-    files = runpy.run_path(str(ROOT/'scripts/package-windows.py'))['kit'](macos=True)
+    # the Windows packager's resolver, then compared with scripts/kit-files.txt.
+    # Loading it does not run the Windows packager.
+    packager = runpy.run_path(str(ROOT/'scripts/package-windows.py'))
+    files = packager['kit'](macos=True)
+    if check:
+        packager['compare']('macos', files)
+    return files
+
+
+def payload(runtime, files):
     data = {name: regular(ROOT/name) for name in files}
     lock = json.loads(data['package-lock.json'])['packages']
     dep = lock['node_modules/yaml']
@@ -59,6 +70,7 @@ def build(arch):
     if platform.system() != 'Darwin':
         raise SystemExit('A macOS build host is required')
     subprocess.run(['node', '-e', 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'], check=True)
+    files = resolve()
     dist = ROOT/'dist'
     if dist != dist.resolve():
         raise ValueError('Unsafe dist directory')
@@ -76,7 +88,7 @@ def build(arch):
         if 'DSHProxyCheckout' in plist or plist.get('DSHProxyBundledRuntime') is not True:
             raise ValueError('Release config must select the embedded runtime')
         relative = Path('Contents/Resources/runtime')
-        payload(app/relative)
+        payload(app/relative, files)
         subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', '--timestamp=none', str(app)], check=True)
         name = f'DSHProxy-macOS-{arch}.zip'
         archive = stage/name
@@ -112,4 +124,15 @@ def build(arch):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--arch', choices=['arm64','x86_64'], default=platform.machine())
-    build(parser.parse_args().arch)
+    parser.add_argument('--list', action='store_true', help='Print the runtime files the manifest resolves; build and launch nothing')
+    parser.add_argument('--check', action='store_true', help='Compare them with scripts/kit-files.txt; build and launch nothing')
+    args = parser.parse_args()
+    try:
+        if args.list:
+            sys.stdout.write(''.join(name + '\n' for name in sorted(resolve(check=False))))
+        elif args.check:
+            print(f'{len(resolve())} runtime files match scripts/kit-files.txt')
+        else:
+            build(args.arch)
+    except ValueError as error:
+        sys.exit(f'package-macos.py: {error}')
