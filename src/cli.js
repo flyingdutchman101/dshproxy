@@ -2,6 +2,7 @@ const accounts = require("./accounts");
 const app = require("./app");
 const catalog = require("./catalog");
 const daemon = require("./daemon");
+const display = require("./display");
 const profile = require("./dsh/profile");
 const bundle = require("./dsh/bundle");
 const settingsFile = require("./settings");
@@ -352,7 +353,9 @@ async function statusJson() {
       presets: presets.names().map((name) => ({ name, label: presets.get(name).label, summary: presets.get(name).summary }))
     },
     models: state.models.map((model) => model.id),
-    deepseekHarness: profile.state(state.origin)
+    deepseekHarness: profile.state(state.origin),
+    // The words, names and thresholds the apps show for the tables above (src/display.js).
+    display: display.build()
   };
 }
 

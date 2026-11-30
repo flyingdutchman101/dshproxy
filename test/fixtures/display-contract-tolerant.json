@@ -1,0 +1,337 @@
+{
+  "display": {
+    "reasons": {
+      "new": "NEW · found automatically",
+      "known": "Offered",
+      "switched on": "Offered (you switched it on)",
+      "switched off": "Off (you switched it off)",
+      "older generation": "Hidden: older generation",
+      "retired": "Hidden: no longer served",
+      "not a chat model": "Hidden: not a chat model",
+      "not in the catalog": "Hidden: no details known",
+      "a reason added later": "Hidden: a reason this reader does not know"
+    },
+    "services": {
+      "claude": {
+        "name": "Claude",
+        "description": "Claude Pro or Max. Opens claude.ai.",
+        "addedLater": "a field this reader does not know"
+      },
+      "codex": {
+        "name": "ChatGPT",
+        "description": "ChatGPT Plus or Pro. Opens chatgpt.com."
+      },
+      "antigravity": {
+        "name": "Gemini (Google)",
+        "description": "Google AI Pro or Ultra. Opens accounts.google.com."
+      },
+      "kimi": {
+        "name": "Kimi",
+        "description": "Kimi Code. You type a short code on kimi.com."
+      }
+    },
+    "limits": {
+      "lowBelow": 30,
+      "criticalBelow": 10,
+      "addedLater": "a field this reader does not know"
+    },
+    "apiCatalog": {
+      "providers": {
+        "deepseek": "DeepSeek",
+        "moonshot": "Kimi API (Moonshot)",
+        "zai": "GLM (Z.ai)",
+        "qwen": "Qwen Cloud",
+        "gemini": "Google Gemini API",
+        "minimax": "MiniMax",
+        "mistral": "Mistral (EU)",
+        "openrouter": "OpenRouter"
+      },
+      "publishers": {
+        "names": {
+          "deepseek": "DeepSeek",
+          "moonshot": "Moonshot AI",
+          "zai": "Z.ai",
+          "qwen": "Qwen Cloud",
+          "gemini": "Google Gemini API",
+          "minimax": "MiniMax",
+          "mistral": "Mistral AI",
+          "openrouter": "OpenRouter",
+          "openai": "OpenAI",
+          "anthropic": "Anthropic",
+          "google": "Google",
+          "alibaba": "Alibaba",
+          "meta-llama": "Meta",
+          "bytedance": "ByteDance"
+        },
+        "openRouterAliases": {
+          "moonshotai": "moonshot",
+          "z-ai": "zai",
+          "mistralai": "mistral",
+          "qwen": "alibaba"
+        },
+        "addedLater": "a field this reader does not know"
+      },
+      "status": {
+        "ready": "Ready — available with the current configuration",
+        "needsKey": "Needs key — add an API key for this provider in API Keys",
+        "otherRegion": "Other region — configure this provider for a listed region",
+        "catalogOnly": "Catalog only — not currently available to route"
+      },
+      "addedLater": "a field this reader does not know"
+    },
+    "units": {
+      "USD": "US dollars",
+      "plan_credits": "plan credits",
+      "workspace_compute_units": "workspace compute units",
+      "unknown": "units not known to this app"
+    },
+    "video": {
+      "routeInfo": {
+        "videorouter": {
+          "label": "VideoRouter",
+          "unit": "USD"
+        },
+        "videorouter-replicate": {
+          "label": "VideoRouter (Replicate)",
+          "unit": "USD"
+        },
+        "kovapi": {
+          "label": "KovAPI",
+          "unit": "USD"
+        },
+        "callirra": {
+          "label": "Callirra",
+          "unit": "plan_credits"
+        },
+        "krea": {
+          "label": "Krea workspace",
+          "unit": "workspace_compute_units",
+          "addedLater": "a field this reader does not know"
+        },
+        "elevenlabs": {
+          "label": "ElevenLabs",
+          "unit": "unknown"
+        },
+        "yotta": {
+          "label": "Yotta Labs",
+          "unit": "USD"
+        }
+      },
+      "models": {
+        "seedance-2.5": {
+          "name": "Seedance 2.5",
+          "company": "ByteDance"
+        },
+        "seedance-2.0": {
+          "name": "Seedance 2.0",
+          "company": "ByteDance"
+        },
+        "minimax-h3": {
+          "name": "MiniMax H3",
+          "company": "MiniMax"
+        },
+        "wan-3.0": {
+          "name": "Wan 3.0",
+          "company": "Alibaba",
+          "addedLater": "a field this reader does not know"
+        },
+        "flux-3": {
+          "name": "Flux 3",
+          "company": "Black Forest Labs"
+        },
+        "seedance-2.0-fast": {
+          "name": "Seedance 2.0 Fast",
+          "company": "ByteDance"
+        },
+        "seedance-2.0-mini": {
+          "name": "Seedance 2.0 Mini",
+          "company": "ByteDance"
+        },
+        "veo-3.1": {
+          "name": "Veo 3.1"
+        },
+        "veo-3.1-fast": {
+          "name": "Veo 3.1 Fast"
+        },
+        "aurora": {
+          "name": "Aurora",
+          "company": "Creatify"
+        },
+        "kling-v3-standard": {
+          "name": "Kling v3 Standard"
+        }
+      },
+      "addedLater": "a field this reader does not know"
+    },
+    "addedLater": "a field this reader does not know"
+  },
+  "videoSettings": {
+    "models": [
+      {
+        "model": "seedance-2.5",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "videorouter",
+          "kovapi",
+          "elevenlabs",
+          "krea"
+        ],
+        "addedLater": "a field this reader does not know"
+      },
+      {
+        "model": "seedance-2.0",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "videorouter",
+          "kovapi",
+          "elevenlabs",
+          "krea"
+        ]
+      },
+      {
+        "model": "minimax-h3",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "kovapi",
+          "callirra",
+          "krea"
+        ]
+      },
+      {
+        "model": "wan-3.0",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "videorouter",
+          "videorouter-replicate",
+          "kovapi",
+          "krea"
+        ]
+      },
+      {
+        "model": "flux-3",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "videorouter",
+          "krea"
+        ]
+      },
+      {
+        "model": "seedance-2.0-fast",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "elevenlabs"
+        ]
+      },
+      {
+        "model": "seedance-2.0-mini",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "elevenlabs"
+        ]
+      },
+      {
+        "model": "veo-3.1",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "elevenlabs"
+        ]
+      },
+      {
+        "model": "veo-3.1-fast",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "elevenlabs"
+        ]
+      },
+      {
+        "model": "aurora",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "elevenlabs"
+        ]
+      },
+      {
+        "model": "kling-v3-standard",
+        "enabled": false,
+        "route": null,
+        "routes": [
+          "yotta"
+        ]
+      }
+    ],
+    "addedLater": "a field this reader does not know"
+  },
+  "voiceList": {
+    "models": [
+      {
+        "id": "eleven_v4",
+        "name": "Eleven v4",
+        "operation": "tts",
+        "supported": true,
+        "transport": "text-to-dialogue REST",
+        "maxCharacters": 2000,
+        "addedLater": "a field this reader does not know"
+      },
+      {
+        "id": "eleven_v4_turbo",
+        "name": "Eleven v4 Turbo",
+        "operation": "tts",
+        "supported": true,
+        "transport": "text-to-dialogue WebSocket",
+        "maxCharacters": 2000
+      },
+      {
+        "id": "eleven_flash_v2",
+        "name": "Eleven Flash v2",
+        "operation": "tts",
+        "supported": true,
+        "maxCharacters": 40000
+      },
+      {
+        "id": "eleven_flash_v2_5",
+        "name": "Eleven Flash v2.5",
+        "operation": "tts",
+        "supported": true,
+        "maxCharacters": 40000
+      },
+      {
+        "id": "scribe_v3",
+        "name": "Scribe v3",
+        "operation": "transcribe",
+        "supported": true
+      },
+      {
+        "id": "scribe_v3_live",
+        "name": "Scribe v3 Live",
+        "operation": "live",
+        "supported": true,
+        "transport": "speech-to-text WebSocket",
+        "input": "raw PCM16 LE mono 16000 Hz, 2–30 seconds"
+      },
+      {
+        "id": "scribe_v2_medical",
+        "name": "Scribe v2 Medical",
+        "operation": "transcribe",
+        "supported": true
+      },
+      {
+        "id": "eleven_multilingual_sts_v2",
+        "name": "Multilingual STS v2",
+        "operation": "change",
+        "supported": true
+      }
+    ],
+    "addedLater": "a field this reader does not know"
+  },
+  "addedLater": "a field this reader does not know"
+}
