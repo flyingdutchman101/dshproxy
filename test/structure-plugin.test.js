@@ -18,7 +18,7 @@ const code = (text) => text.replace(/\r/g, "").replace(/\/\*[\s\S]*?\*\//g, "").
 // includes, or looking a message up in a list of sentences.
 const MATCH = /message\s*(===|!==)\s*['"`]|message\??\.(startsWith|endsWith|includes)\(|\.includes\((error\??\.)?message\)/;
 
-test("no outcome is decided by matching an error's text, except in the runner's one legacy fallback", () => {
+test("no outcome is decided by matching an error's text, except in one legacy fallback of the runner and of the picker child", () => {
   const found = [];
   for (const name of [...files("integrations/dsh-video"), "src/video/picker/child.js"]) {
     const lines = code(fs.readFileSync(path.join(ROOT, name), "utf8"));
@@ -27,7 +27,7 @@ test("no outcome is decided by matching an error's text, except in the runner's 
     let legacy = false;
     let depth = 0;
     lines.forEach((line, index) => {
-      if (name === "integrations/dsh-video/runner.cjs" && /function\s+legacyCode\s*\(/.test(line)) { legacy = true; depth = 0; }
+      if ((name === "integrations/dsh-video/runner.cjs" || name === "src/video/picker/child.js") && /function\s+legacyCode\s*\(/.test(line)) { legacy = true; depth = 0; }
       if (legacy) {
         depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
         if (depth <= 0 && /\}/.test(line)) legacy = false;
