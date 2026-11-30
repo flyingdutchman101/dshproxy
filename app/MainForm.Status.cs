@@ -151,9 +151,23 @@ namespace DSHProxy
             fullAt = DateTime.UtcNow;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                Cli.Result result;
-                try { result = cli.Run(new[] { "status", "--json" }, null, 20000); }
-                catch (Exception error) { result = new Cli.Result { Code = -1, Out = "", Err = error.Message }; }
+                Cli.Result result = null;
+                // Fast path: read the full status directly from the running gateway's
+                // local control API instead of spawning Node + 4 child processes.
+                if (control != null && (running || fastUp))
+                {
+                    try
+                    {
+                        var raw = control.CallRaw("GET", "status-full", null, 5000);
+                        if (!string.IsNullOrEmpty(raw)) result = new Cli.Result { Code = 0, Out = raw, Err = "" };
+                    }
+                    catch (Exception) { result = null; }
+                }
+                if (result == null)
+                {
+                    try { result = cli.Run(new[] { "status", "--json" }, null, 20000); }
+                    catch (Exception error) { result = new Cli.Result { Code = -1, Out = "", Err = error.Message }; }
+                }
                 try
                 {
                     BeginInvoke(new Action(() =>
@@ -432,29 +446,62 @@ namespace DSHProxy
                 if (keyProviderCombo.Items.Count > 0) keyProviderCombo.SelectedIndex = 0;
             }
 
-            // Lanes
-            var lanesPrint = Json.Serializer.Serialize(Json.Get(status, "lanes"));
+            // Lanes, with live cooling countdowns, in-flight counts, last served rung and spillover state
+            var inFlightMap = Json.Obj(Json.Get(status, "inFlightByModel"));
+            var lastServedMap = Json.Obj(Json.Get(status, "lastServed"));
+            var coolingCount = 0;
+            var lanesPrint = Json.Serializer.Serialize(new object[] { Json.Get(status, "lanes"), inFlightMap, lastServedMap });
             if (lanesPrint != lanesKey)
             {
                 lanesKey = lanesPrint;
                 lanesList.BeginUpdate();
                 lanesList.Items.Clear();
+                laneAllowApi.Clear();
                 foreach (var item in Json.Arr(Json.Get(status, "lanes")))
                 {
                     var lane = Json.Obj(item);
+                    var laneName = Json.Str(Json.Get(lane, "name"));
+                    var allowApiObj = Json.Get(lane, "allowApi");
+                    var allowApi = !(allowApiObj is bool) || (bool)allowApiObj;
+                    laneAllowApi[laneName] = allowApi;
                     var parts = new List<string>();
+                    var laneCooling = 0;
                     foreach (var rungItem in Json.Arr(Json.Get(lane, "ladder")))
                     {
                         var rung = Json.Obj(rungItem);
+                        var modelId = Json.Str(Json.Get(rung, "model"));
                         var available = Json.Bool(rung, "available");
                         var cooling = Json.Str(Json.Get(rung, "coolingUntil"));
                         var mark = !available ? "\u2717" : cooling.Length > 0 ? "\u23F8" : "\u2713";
-                        parts.Add(mark + " " + Json.Str(Json.Get(rung, "model")));
+                        var suffix = "";
+                        if (cooling.Length > 0)
+                        {
+                            laneCooling++;
+                            var until = Format.ParseTime(cooling);
+                            if (until.HasValue) suffix += " (" + Format.Until(until.Value) + ")";
+                        }
+                        var active = (int)Math.Round(Json.Num(inFlightMap, modelId, 0));
+                        if (active > 0) suffix += " [" + active + "]";
+                        parts.Add(mark + " " + modelId + suffix);
                     }
-                    lanesList.Items.Add(new ListViewItem(new[] { "lane-" + Json.Str(Json.Get(lane, "name")), string.Join("\u0001", parts.ToArray()) }));
+                    coolingCount += laneCooling;
+                    var liveNotes = new List<string>();
+                    if (!allowApi) liveNotes.Add("Subs only");
+                    var served = Json.Obj(Json.Get(lastServedMap, laneName));
+                    var servedModel = Json.Str(Json.Get(served, "model"));
+                    if (servedModel.Length > 0) liveNotes.Add("Last: " + servedModel);
+                    if (laneCooling > 0) liveNotes.Add(laneCooling + " cooling");
+                    lanesList.Items.Add(new ListViewItem(new[] { "lane-" + laneName, string.Join("\u0001", parts.ToArray()), string.Join(" \u00B7 ", liveNotes.ToArray()) }));
                 }
                 lanesList.EndUpdate();
             }
+            else
+            {
+                foreach (var item in Json.Arr(Json.Get(status, "lanes")))
+                    foreach (var rungItem in Json.Arr(Json.Get(Json.Obj(item), "ladder")))
+                        if (Json.Str(Json.Get(Json.Obj(rungItem), "coolingUntil")).Length > 0) coolingCount++;
+            }
+            UpdateReadiness(running, accountCount, models.Count, Json.Bool(status, "harnessUnsynced"), coolingCount);
             ShowRouting(Json.Obj(Json.Get(status, "routing")));
 
             // Models and backend updates

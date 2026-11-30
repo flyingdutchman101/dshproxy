@@ -19,6 +19,7 @@ app/HarnessSetup.cs
 app/IdleStop.cs
 app/Krea.cs
 app/MainForm.Accounts.cs
+app/MainForm.Experience.cs
 app/MainForm.Gateway.cs
 app/MainForm.Krea.cs
 app/MainForm.Layout.cs
@@ -33,6 +34,7 @@ app/MainForm.cs
 app/SignInDialog.cs
 app/Skin.cs
 app/VideoSettings.cs
+app/WinSecHelper.cs
 app/WindowsApiCatalog.cs
 app/WindowsLaneEditor.cs
 app/build.ps1
@@ -109,6 +111,7 @@ src/control.js
 src/daemon.js
 src/daemon/drain.js
 src/daemon/offerings.js
+src/daemon/routes.js
 src/default-lanes.js
 src/display.js
 src/dsh/bundle.js
@@ -126,6 +129,7 @@ src/lanes.js
 src/limits.js
 src/login.js
 src/models.js
+src/paid-ledger.js
 src/platform.js
 src/presets.js
 src/primary.js
@@ -173,6 +177,7 @@ src/voice/io.js
 src/voice/picker.js
 src/voice/transport.js
 src/voice/websocket.js
+src/winsec.js
 
 [macos]
 LICENSE
@@ -247,6 +252,7 @@ src/control.js
 src/daemon.js
 src/daemon/drain.js
 src/daemon/offerings.js
+src/daemon/routes.js
 src/default-lanes.js
 src/display.js
 src/dsh/bundle.js
@@ -264,6 +270,7 @@ src/lanes.js
 src/limits.js
 src/login.js
 src/models.js
+src/paid-ledger.js
 src/platform.js
 src/presets.js
 src/primary.js
@@ -304,3 +311,4 @@ src/voice/io.js
 src/voice/picker.js
 src/voice/transport.js
 src/voice/websocket.js
+src/winsec.js

@@ -29,12 +29,23 @@ namespace DSHProxy
         private void FillModels()
         {
             var visible = new List<Dictionary<string, object>>();
+            var filter = modelsFilterBox == null ? "" : modelsFilterBox.Text.Trim();
             foreach (var item in modelRows)
             {
                 var m = Json.Obj(item);
                 var reason = Json.Str(Json.Get(m, "reason"));
                 var offered = Json.Bool(m, "offered");
-                if (offered || showHiddenModels || reason == "switched off") visible.Add(m);
+                if (!(offered || showHiddenModels || reason == "switched off")) continue;
+                if (filter.Length > 0)
+                {
+                    var idText = Json.Str(Json.Get(m, "id"));
+                    var nameText = Json.Str(Json.Get(m, "name"));
+                    var acctText = Json.Str(Json.Get(m, "account"));
+                    if (idText.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
+                        && nameText.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
+                        && acctText.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                }
+                visible.Add(m);
             }
             // New models first, then by service and name.
             visible.Sort((a, b) =>
@@ -45,7 +56,7 @@ namespace DSHProxy
                 var sa = string.Compare(Json.Str(Json.Get(a, "account")), Json.Str(Json.Get(b, "account")), StringComparison.Ordinal);
                 return sa != 0 ? sa : string.Compare(Json.Str(Json.Get(a, "id")), Json.Str(Json.Get(b, "id")), StringComparison.Ordinal);
             });
-            var key = Json.Serializer.Serialize(visible) + showHiddenModels;
+            var key = Json.Serializer.Serialize(visible) + showHiddenModels + "|" + filter;
             if (key == modelsKey) return;
             modelsKey = key;
             fillingModels = true;

@@ -166,11 +166,14 @@ namespace DSHProxy
             // --tab <n>: open on that tab (used to check the layout).
             var args = Environment.GetCommandLineArgs();
             var tabArg = Array.IndexOf(args, "--tab");
-            int tabIndex;
-            if (tabArg >= 0 && tabArg + 1 < args.Length && int.TryParse(args[tabArg + 1], out tabIndex) && tabIndex >= 0 && tabIndex < tabs.TabPages.Count) tabs.SelectedIndex = tabIndex;
+            int tabIndex = 0;
+            var hasTabArg = tabArg >= 0 && tabArg + 1 < args.Length && int.TryParse(args[tabArg + 1], out tabIndex) && tabIndex >= 0 && tabIndex < tabs.TabPages.Count;
+            if (hasTabArg) tabs.SelectedIndex = tabIndex;
             // --workspace video: open in the Video workspace (used to check the layout).
             var workspaceArg = Array.IndexOf(args, "--workspace");
-            if (workspaceArg >= 0 && workspaceArg + 1 < args.Length && args[workspaceArg + 1] == "video") videoSwitch.Checked = true;
+            var hasWorkspaceArg = workspaceArg >= 0 && workspaceArg + 1 < args.Length && args[workspaceArg + 1] == "video";
+            if (hasWorkspaceArg) videoSwitch.Checked = true;
+            RestoreUiState(hasTabArg, hasWorkspaceArg);
             FormClosing += OnClosing;
         }
 

@@ -134,10 +134,11 @@ const QUOTA_RECHECK_MS = 60 * 60 * 1000;
 // a new conversation starts on the least busy of them instead of always on the
 // first, so parallel workers (a swarm) do not all queue on one model. Rungs it
 // is false for keep their place in the ladder, so billed backups stay last.
-function createGateway({ upstream, resolve, describe = () => ({}), failover, sessions = null, log = () => {}, status = () => ({}), control = null, supportsImages = null, accountOf = () => null, retryDelays = [2000, 5000, 12000, 20000], quotaReset = null, quotaLookupMs = 4000, maxBodyBytes = MAX_BODY_BYTES, spreads = () => false }) {
+function createGateway({ upstream, resolve, describe = () => ({}), failover, sessions = null, log = () => {}, status = () => ({}), control = null, supportsImages = null, accountOf = () => null, retryDelays = [2000, 5000, 12000, 20000], quotaReset = null, quotaLookupMs = 4000, quotaLeft = null, lowQuotaPercent = 10, proactiveLowPercent = 5, firstByteTimeoutMs = 0, maxBodyBytes = MAX_BODY_BYTES, spreads = () => false }) {
   // Requests each model, and each account, is answering right now. Models of
   // one account share its rate limit, so the account counts first.
   const busy = new Map();
+  const lastServed = new Map();
   const bump = (key, by) => {
     const left = (busy.get(key) || 0) + by;
     if (left > 0) busy.set(key, left);
@@ -158,17 +159,51 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     };
   };
   const load = (model) => [busy.get(accountKey(model)) || 0, busy.get(`model:${model}`) || 0];
+  const remaining = (model) => {
+    if (!quotaLeft) return null;
+    try {
+      const value = quotaLeft(model);
+      return typeof value === "number" && Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
+  };
   const spread = (lane, rungs) => {
     const shared = rungs.filter((model) => spreads(lane, model));
     if (shared.length < 2) return rungs;
-    // A stable sort: equally busy rungs keep the ladder's order.
+    // A stable sort: avoid accounts below lowQuotaPercent first, then prefer
+    // least busy account/model, then higher remaining quota headroom.
     const sorted = [...shared].sort((a, b) => {
+      const qa = remaining(a);
+      const qb = remaining(b);
+      const lowA = qa !== null && qa < lowQuotaPercent ? 1 : 0;
+      const lowB = qb !== null && qb < lowQuotaPercent ? 1 : 0;
+      if (lowA !== lowB) return lowA - lowB;
       const [accountA, modelA] = load(a);
       const [accountB, modelB] = load(b);
-      return accountA - accountB || modelA - modelB;
+      if (accountA !== accountB) return accountA - accountB;
+      if (modelA !== modelB) return modelA - modelB;
+      if (qa !== null && qb !== null && qa !== qb) return qb - qa;
+      return 0;
     });
     let next = 0;
     return rungs.map((model) => (spreads(lane, model) ? sorted[next++] : model));
+  };
+  // For new conversations on non-spread lanes, shift subscription rungs with
+  // very low remaining quota (< proactiveLowPercent) behind healthy ones, while
+  // keeping paid API rungs (quota unknown / null) in their original tail slot.
+  const deprioritizeLowQuota = (rungs) => {
+    if (!quotaLeft || rungs.length < 2) return rungs;
+    const healthy = [];
+    const low = [];
+    const tail = [];
+    for (const model of rungs) {
+      const q = remaining(model);
+      if (q === null) tail.push(model);
+      else if (q < proactiveLowPercent) low.push(model);
+      else healthy.push(model);
+    }
+    return healthy.length && low.length ? [...healthy, ...low, ...tail] : rungs;
   };
   // A 429 that carries no time may be a throttle that passes in a minute or a
   // weekly limit that is used up. The usage report tells them apart. Never
@@ -185,14 +220,23 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     return Promise.race([asked, tooSlow]).finally(() => clearTimeout(timer));
   };
 
-  const forward = (req, headers, body, track) => new Promise((resolvePromise, reject) => {
+  const forward = (req, headers, body, track, timeoutMs = 0) => new Promise((resolvePromise, reject) => {
     const out = http.request({
       host: upstream.host,
       port: upstream.port,
       method: req.method,
       path: req.url,
       headers: { ...headers, "content-length": String(body.length), host: `${upstream.host}:${upstream.port}` }
-    }, resolvePromise);
+    }, (res) => {
+      if (timeoutMs > 0) out.setTimeout(0);
+      resolvePromise(res);
+    });
+    if (timeoutMs > 0) {
+      out.setTimeout(timeoutMs, () => {
+        const err = Object.assign(new Error(`upstream did not answer within ${timeoutMs}ms`), { code: "DSHPROXY_TTFT_TIMEOUT" });
+        out.destroy(err);
+      });
+    }
     out.on("error", reject);
     track(out);
     out.end(body);
@@ -322,6 +366,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     const sessionKey = route.lane && sessions ? sessions.keyFor(route.lane, headers, parsed) : null;
     const pinned = sessionKey ? sessions.get(sessionKey) : null;
     if (pinned && rungs.includes(pinned) && failover.coolingUntil(pinned) === null) rungs = [pinned, ...rungs.filter((model) => model !== pinned)];
+    else if (route.lane && !rungs.some((model) => spreads(route.lane, model))) rungs = deprioritizeLowQuota(rungs);
 
     // A model counts as busy from its attempt until the client's response
     // closes, or until the request moves on to another rung.
@@ -337,14 +382,15 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
       release = hold(model);
       let upstreamRes;
       try {
-        upstreamRes = await forward(req, { ...headers }, prepareBody(raw, model, describe(model)), track);
+        const stallMs = route.lane && next && firstByteTimeoutMs > 0 ? firstByteTimeoutMs : 0;
+        upstreamRes = await forward(req, { ...headers }, prepareBody(raw, model, describe(model)), track, stallMs);
       } catch (error) {
         // The client left and the attempt was cancelled: that says nothing
         // about the model.
         if (res.destroyed) return;
         const verdict = failover.report(model, 0);
-        if (verdict.failover && next) {
-          log(`${label}: ${model} ${verdict.reason}; using ${next}`);
+        if ((verdict.failover || error?.code === "DSHPROXY_TTFT_TIMEOUT") && next) {
+          log(`${label}: ${model} ${error?.code === "DSHPROXY_TTFT_TIMEOUT" ? "stalled before first byte" : verdict.reason}; using ${next}`);
           continue;
         }
         unreachable(error);
@@ -439,6 +485,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
       if (code >= 400) dumpFailure(code, model, text);
       if (res.destroyed) return;
       if (sessionKey && code < 400) sessions.set(sessionKey, model);
+      if (route.lane) lastServed.set(route.lane, { model, at: new Date().toISOString(), status: code, ms: Date.now() - startedAt });
       const extra = { "x-dshproxy-model": model };
       if (route.lane) extra["x-dshproxy-lane"] = route.lane;
       relay(upstreamRes, extra, read);
@@ -446,7 +493,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     }
   }
 
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     // Writing to a client that has gone away must not stop the gateway.
     res.on("error", () => {});
     if (req.method === "GET" && req.url === STATUS_PATH) {
@@ -480,6 +527,14 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
       });
     });
   });
+  server.telemetry = () => {
+    const inFlightByModel = {};
+    for (const [key, count] of busy) {
+      if (key.startsWith("model:") && count > 0) inFlightByModel[key.slice(6)] = count;
+    }
+    return { inFlightByModel, lastServed: Object.fromEntries(lastServed) };
+  };
+  return server;
 }
 
 module.exports = { createGateway, STATUS_PATH };

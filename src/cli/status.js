@@ -55,11 +55,13 @@ async function status(out) {
 
 // Everything the Windows app shows, as one JSON document. API key values are
 // never included, only which providers have one.
-async function statusJson() {
-  const state = await app.snapshot();
-  const live = await runningStatus(state.origin);
+async function statusJson({ home, live: providedLive } = {}) {
+  const state = await app.snapshot(home);
+  const live = providedLive !== undefined ? providedLive : await runningStatus(state.origin);
   const liveLanes = new Map((live?.lanes || []).map((lane) => [lane.name, new Map(lane.ladder.map((rung) => [rung.model, rung.coolingUntil]))]));
   const lock = app.currentLock(state.home);
+  const dshState = profile.state(state.origin);
+  const harnessUnsynced = Boolean(dshState.profiles.length && dshState.profiles.some((item) => !item.error && (!item.routes.length || !item.current)));
   return {
     running: Boolean(live),
     origin: state.origin,
@@ -67,6 +69,11 @@ async function statusJson() {
     // Requests the gateway is serving right now; null when it is not running
     // or is a version that does not count them.
     inFlight: Number.isInteger(live?.inFlight) ? live.inFlight : null,
+    inFlightByModel: live?.inFlightByModel || {},
+    lastServed: live?.lastServed || {},
+    accountCooling: live?.accountCooling || {},
+    noApiLanes: state.settings.noApiLanes || [],
+    firstByteTimeoutMs: state.settings.firstByteTimeoutMs,
     backend: live ? live.backend : { name: lock.name, version: lock.version, running: false, pid: null },
     backendLock: { version: lock.version, publishedAt: lock.publishedAt || null, previous: lock.previous ? lock.previous.version : null },
     update: live?.update || null,
@@ -87,6 +94,7 @@ async function statusJson() {
     },
     lanes: Object.entries(state.settings.lanes).map(([name, ladder]) => ({
       name,
+      allowApi: !(state.settings.noApiLanes || []).includes(name),
       ladder: ladder.map((model) => ({ model, available: state.isAvailable(model), coolingUntil: liveLanes.get(name)?.get(model) ?? null }))
     })),
     routing: {
@@ -94,7 +102,8 @@ async function statusJson() {
       presets: presets.names().map((name) => ({ name, label: presets.get(name).label, summary: presets.get(name).summary }))
     },
     models: state.models.map((model) => model.id),
-    deepseekHarness: profile.state(state.origin),
+    deepseekHarness: dshState,
+    harnessUnsynced,
     // The words, names and thresholds the apps show for the tables above (src/display.js).
     display: display.build()
   };

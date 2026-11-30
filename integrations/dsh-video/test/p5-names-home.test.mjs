@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { dshproxyHome } from '../lib/foreplay-policy.js'
 
-const home = (settingsEnv, hostEnv) => dshproxyHome({ env: settingsEnv }, { env: hostEnv })
+const home = (settingsEnv, hostEnv, platform) => dshproxyHome({ env: settingsEnv }, { env: hostEnv, ...(platform ? { platform } : {}) })
 const all = { HOME: path.join('synthetic', 'home'), USERPROFILE: path.join('synthetic', 'profile') }
 
 test('DSHPROXY_HOME from the resolved settings wins, used as given', () => {
@@ -16,12 +16,14 @@ test('DSHPROXY_HOME from the resolved settings wins, used as given', () => {
   assert.equal(home({ DSHPROXY_HOME: chosen }, all), chosen)
 })
 
-test('without DSHPROXY_HOME, HOME comes before USERPROFILE', () => {
-  assert.equal(home({}, all), path.join('synthetic', 'home', '.dshproxy'))
+test('without DSHPROXY_HOME, USERPROFILE wins on Windows and HOME wins on POSIX', () => {
+  assert.equal(home({}, all, 'win32'), path.join('synthetic', 'profile', '.dshproxy'))
+  assert.equal(home({}, all, 'darwin'), path.join('synthetic', 'home', '.dshproxy'))
 })
 
-test('without HOME, USERPROFILE is used', () => {
-  assert.equal(home({}, { USERPROFILE: all.USERPROFILE }), path.join('synthetic', 'profile', '.dshproxy'))
+test('falls back cleanly when only one of HOME or USERPROFILE is set', () => {
+  assert.equal(home({}, { USERPROFILE: all.USERPROFILE }, 'darwin'), path.join('synthetic', 'profile', '.dshproxy'))
+  assert.equal(home({}, { HOME: all.HOME }, 'win32'), path.join('synthetic', 'home', '.dshproxy'))
 })
 
 test('with neither, the operating system home folder is used', () => {
@@ -29,5 +31,6 @@ test('with neither, the operating system home folder is used', () => {
 })
 
 test('DSHPROXY_HOME is read from the settings, not from the host', () => {
-  assert.equal(home({}, { ...all, DSHPROXY_HOME: path.join('synthetic', 'ignored') }), path.join('synthetic', 'home', '.dshproxy'))
+  const expectedBase = process.platform === 'win32' ? all.USERPROFILE : all.HOME
+  assert.equal(home({}, { ...all, DSHPROXY_HOME: path.join('synthetic', 'ignored') }), path.join(expectedBase, '.dshproxy'))
 })

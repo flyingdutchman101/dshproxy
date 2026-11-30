@@ -156,6 +156,13 @@ function create({ home, exposed = () => true, generate = run, now = Date.now }) 
             throw error;
           }
           fs.closeSync(fd);
+          try {
+            const voiceModel = list.find(m => m.id === body.model)?.model || body.model;
+            require('../paid-ledger').record(home, {
+              category: 'voice', model: voiceModel, operation: 'tts',
+              route: 'elevenlabs', outcome: 'completed', id: r.turn.quoteId
+            });
+          } catch {}
           return write(`[Download MP3](<${pathToFileURL(output).href}>)\nSaved locally: ${output}`);
         }
         if (r.kind !== 'prompt' || r.unfit || promptProblem(r.prompt)) return write('Type speak VOICE_ID TEXT yourself. Automation is not supported.');

@@ -22,6 +22,7 @@
 //   writeOnce(file, value, { existing })    a record file that is created once and never changed
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
+const path = require('node:path');
 const { systemRoot, windowsPrograms } = require('../../platform');
 
 // The function that starts a process, as it is at this moment. A runner that
@@ -278,6 +279,19 @@ function restrictToOwnerOnWindows(file) {
   const root = systemRoot('required');
   // Without it there is no PowerShell to name; the file stays as open as it is.
   if (!root) throw new TypeError('SystemRoot is not set to an absolute path');
+  const helper = path.join(__dirname, '..', '..', '..', 'DSHProxyWinSec.exe');
+  let hasHelper = false;
+  if (process.platform === 'win32') {
+    try { hasHelper = fs.lstatSync(helper).isFile(); } catch {}
+  }
+  if (hasHelper) {
+    try {
+      childProcess.execFileSync(helper, ['private-acl'], { env: { SystemRoot: root, DSHPROXY_RESERVED_OUTPUT: file }, windowsHide: true, timeout: 15000 });
+      return;
+    } catch {
+      // fall through to PowerShell path
+    }
+  }
   const script = ["$ErrorActionPreference='Stop'", '$p=$env:DSHPROXY_RESERVED_OUTPUT',
     '$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
     '$acl=[System.IO.File]::GetAccessControl($p)',

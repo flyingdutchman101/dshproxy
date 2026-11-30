@@ -328,7 +328,7 @@ namespace DSHProxy
             return File.ReadAllText(file).Trim();
         }
 
-        public Dictionary<string, object> Call(string method, string path, object body, int timeoutMs)
+        public string CallRaw(string method, string path, object body, int timeoutMs)
         {
             var request = (HttpWebRequest)WebRequest.Create(origin() + "/dshproxy/control/" + path);
             request.Method = method;
@@ -348,7 +348,7 @@ namespace DSHProxy
                 using (var response = (HttpWebResponse)request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
-                    return Json.Obj(Json.Serializer.DeserializeObject(reader.ReadToEnd()));
+                    return reader.ReadToEnd();
                 }
             }
             catch (WebException error)
@@ -362,6 +362,11 @@ namespace DSHProxy
                     catch (ArgumentException) { throw new ControlException(text.Length > 0 ? text : error.Message); }
                 }
             }
+        }
+
+        public Dictionary<string, object> Call(string method, string path, object body, int timeoutMs)
+        {
+            return Json.Obj(Json.Serializer.DeserializeObject(CallRaw(method, path, body, timeoutMs)));
         }
     }
 

@@ -27,7 +27,8 @@ function createHost({ platform = process.platform, guiPid, timeoutMs = 60000, po
   const cli = async (plan, args) => JSON.parse((await command(process.execPath,
     [path.join(plan.root, 'bin', 'dshproxy.js'), ...args], plan.root)).stdout);
   const appName = () => platform === 'darwin' ? 'DSHProxy.app' : 'DSHProxy.exe';
-  const artifacts = () => platform === 'win32' ? [appName(), 'DSHProxyAcpGuardian.exe', 'node_modules'] : [appName(), 'node_modules'];
+  const optionalHelpers = new Set(['DSHProxyAcpGuardian.exe', 'DSHProxyWinSec.exe']);
+  const artifacts = () => platform === 'win32' ? [appName(), 'DSHProxyAcpGuardian.exe', 'DSHProxyWinSec.exe', 'node_modules'] : [appName(), 'node_modules'];
   async function spawn(file, args, options) {
     const child = cp.spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true, ...options });
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
@@ -84,7 +85,7 @@ function createHost({ platform = process.platform, guiPid, timeoutMs = 60000, po
       for (const name of artifacts()) {
         let stat;
         try { stat = await fs.lstat(path.join(plan.stage, name)); }
-        catch (error) { if (error.code === 'ENOENT' && name === 'DSHProxyAcpGuardian.exe') continue; throw error; }
+        catch (error) { if (error.code === 'ENOENT' && optionalHelpers.has(name)) continue; throw error; }
         if (stat.isSymbolicLink()) throw new Error('Symlinked staged artifacts are unsupported');
       }
     },
@@ -144,7 +145,7 @@ function createHost({ platform = process.platform, guiPid, timeoutMs = 60000, po
       await save();
       for (const name of artifacts()) {
         const live = path.join(plan.root, name), staged = path.join(plan.stage, name);
-        if (name === 'DSHProxyAcpGuardian.exe') {
+        if (optionalHelpers.has(name)) {
           try {
             const stagedStat = await fs.lstat(staged);
             if (stagedStat.isSymbolicLink()) throw new Error('Symlinked staged artifacts are unsupported');

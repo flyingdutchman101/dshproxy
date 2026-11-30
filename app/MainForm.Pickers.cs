@@ -38,7 +38,30 @@ namespace DSHProxy
                     var message = "Availability loaded. No paid request made.";
                     var failed = false;
                     try {
-                        var reply = cli.Run(args, null, 30000);
+                        Cli.Result reply = null;
+                        if (control != null && (running || fastUp))
+                        {
+                            try
+                            {
+                                if (changed)
+                                {
+                                    var body = new Dictionary<string, object> { { "section", section }, { "enabled", args[args.Length - 1] == "on" } };
+                                    if (section == "voice") body["id"] = args[2];
+                                    var res = control.Call("POST", "picker/set", body, 5000);
+                                    var outObj = section == "voice" ? Json.Get(res, "items") : res;
+                                    reply = new Cli.Result { Code = 0, Out = Json.Serializer.Serialize(outObj), Err = "" };
+                                }
+                                else
+                                {
+                                    var res = control.Call("GET", "picker/status", null, 5000);
+                                    var key = section == "voice" ? "voice" : section == "foreplay-tools" ? "foreplayTools" : "foreplay";
+                                    var outObj = Json.Get(res, key);
+                                    if (outObj != null) reply = new Cli.Result { Code = 0, Out = Json.Serializer.Serialize(outObj), Err = "" };
+                                }
+                            }
+                            catch (Exception) { reply = null; }
+                        }
+                        if (reply == null) reply = cli.Run(args, null, 30000);
                         if (reply.Code != 0) throw new InvalidOperationException("Availability command failed. Refresh to check saved state.");
                         if (section == "voice") {
                             var parsed = Json.Serializer.DeserializeObject(reply.Out);
@@ -206,7 +229,17 @@ namespace DSHProxy
                     ThreadPool.QueueUserWorkItem(_ => {
                         List<KeyValuePair<string, string>> models = null;
                         try {
-                            var reply = cli.Run(new[] { "voice", "list" }, null, 30000);
+                            Cli.Result reply = null;
+                            if (control != null && (running || fastUp))
+                            {
+                                try
+                                {
+                                    var raw = control.CallRaw("GET", "voice/list", null, 5000);
+                                    if (!string.IsNullOrEmpty(raw)) reply = new Cli.Result { Code = 0, Out = raw, Err = "" };
+                                }
+                                catch (Exception) { reply = null; }
+                            }
+                            if (reply == null) reply = cli.Run(new[] { "voice", "list" }, null, 30000);
                             if (reply.Code == 0) models = DisplayContract.VoiceModels(reply.Out);
                         }
                         catch (Exception) { models = null; }

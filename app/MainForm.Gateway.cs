@@ -27,8 +27,7 @@ namespace DSHProxy
                 BeginInvoke(new Action<string>(AppendLog), line);
                 return;
             }
-            if (logBox.TextLength > 400000) logBox.Text = logBox.Text.Substring(200000);
-            logBox.AppendText(line + Environment.NewLine);
+            RecordAndShowLogLine(line);
         }
 
         private bool GatewayAnswers()

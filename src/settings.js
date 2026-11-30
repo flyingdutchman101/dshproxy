@@ -19,6 +19,8 @@ const DEFAULTS = {
   authDir: "",
   cooldownMinutes: 10,
   failureThreshold: 3,
+  firstByteTimeoutMs: 90000,
+  noApiLanes: [],
   custom: []
 };
 
@@ -45,6 +47,8 @@ function paths(home = homeDir()) {
     log: path.join(home, "dshproxy.log"),
     backendPid: path.join(home, "backend.pid"),
     controlToken: path.join(home, "control.token"),
+    sessions: path.join(home, "sessions.json"),
+    paidLedger: path.join(home, "paid-ledger.jsonl"),
     authDir: path.join(home, "auth"),
     binDir: path.join(home, "bin")
   };
@@ -110,6 +114,16 @@ function sanitizePrimary(value) {
   return Object.fromEntries(Object.entries(value).filter(([provider, file]) => /^[a-z][a-z0-9-]{0,30}$/.test(provider) && typeof file === "string" && /^[A-Za-z0-9._@+-]{1,200}\.json$/.test(file) && !file.includes("..")));
 }
 
+function sanitizeNoApiLanes(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((item) => String(item || "").trim()).filter((name) => LANE_NAME.test(name)))].slice(0, 64);
+}
+
+function sanitizeFirstByteTimeout(value) {
+  if (value === 0) return 0;
+  return intIn(value, 5000, 600000, DEFAULTS.firstByteTimeoutMs);
+}
+
 function sanitize(value = {}) {
   const port = intIn(value.port, 1024, 65535, DEFAULTS.port);
   let backendPort = intIn(value.backendPort, 1024, 65535, DEFAULTS.backendPort);
@@ -123,6 +137,8 @@ function sanitize(value = {}) {
     authDir: typeof value.authDir === "string" ? value.authDir.trim() : DEFAULTS.authDir,
     cooldownMinutes: Number.isFinite(cooldown) && cooldown >= 1 && cooldown <= 360 ? cooldown : DEFAULTS.cooldownMinutes,
     failureThreshold: intIn(value.failureThreshold, 1, 10, DEFAULTS.failureThreshold),
+    firstByteTimeoutMs: sanitizeFirstByteTimeout(value.firstByteTimeoutMs),
+    noApiLanes: sanitizeNoApiLanes(value.noApiLanes),
     lanes: sanitizeLanes(value.lanes),
     providers: sanitizeProviders(value.providers),
     custom: sanitizeCustom(value.custom),

@@ -17,12 +17,17 @@ function availability({ accounts, providers }) {
 // A lane resolves to the rungs that can serve right now, in ladder order. Any
 // other ID is a real model and is tried exactly as it is: a forced pick never
 // runs a different model. If it is out of quota the caller gets that answer.
-function createResolver({ lanes, isAvailable }) {
+function createResolver({ lanes, isAvailable, noApiLanes = null, isSubscription = null }) {
   return (id) => {
     const name = laneName(id);
     const ladder = name ? lanes()[name] : null;
     if (!ladder) return { lane: null, ladder: [id] };
-    return { lane: name, ladder: ladder.filter((model) => isAvailable(model)) };
+    let available = ladder.filter((model) => isAvailable(model));
+    if (noApiLanes && isSubscription && noApiLanes().includes(name)) {
+      const subsOnly = available.filter((model) => isSubscription(model));
+      if (subsOnly.length) available = subsOnly;
+    }
+    return { lane: name, ladder: available };
   };
 }
 

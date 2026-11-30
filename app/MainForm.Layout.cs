@@ -385,13 +385,18 @@ namespace DSHProxy
             // Lanes, with the routing presets above them
             lanesList.View = View.Details;
             lanesList.Columns.Add("Lane", 110);
-            lanesList.Columns.Add("Ladder (first to last)", 780);
+            lanesList.Columns.Add("Ladder (first to last)", 600);
+            lanesList.Columns.Add("Live status", 190);
             lanesList.FullRowSelect = true;
             lanesList.Dock = DockStyle.Fill;
             lanesList.Font = Theme.Ui(9.5f);
             lanesList.SmallImageList = new ImageList { ImageSize = new Size(1, 34) };
-            var editLanes = new PillButton { Text = "Edit lanes…", AutoSize = true };
+            var editLanes = new PillButton { Text = "Edit lanes\u2026", AutoSize = true };
             editLanes.Click += (s, e) => OpenWindowsLaneEditor();
+            var toggleSpill = new PillButton { Text = "Toggle API spillover", AutoSize = true };
+            toggleSpill.Click += (s, e) => ToggleSelectedLaneSpillover();
+            var clearCool = new PillButton { Text = "Clear cooldowns", AutoSize = true };
+            clearCool.Click += (s, e) => ClearCooldowns();
             var rawLanes = new PillButton { Text = "Open settings.json", AutoSize = true };
             rawLanes.Click += (s, e) => EditSettings();
             presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0, 2, 0, 2) };
@@ -405,7 +410,7 @@ namespace DSHProxy
             lanesTop.Controls.Add(new GlassLabel { Text = Tied("A lane tries each model in order until one answers. Green: can serve. Amber: sitting out after running out of quota. Red: no account or key."), AutoSize = true, Dock = DockStyle.Fill, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4) }, 0, 0);
             lanesTop.Controls.Add(presetRow, 0, 1);
             lanesTop.Controls.Add(presetNote, 0, 2);
-            tabs.TabPages.Add(Page("Lanes", lanesList, lanesTop, Row(editLanes, rawLanes)));
+            tabs.TabPages.Add(Page("Lanes", lanesList, lanesTop, Row(editLanes, toggleSpill, clearCool, rawLanes)));
 
 
             // Models
@@ -429,11 +434,16 @@ namespace DSHProxy
             modelsList.ItemCheck += (s, e) => OnModelChecked(e);
             var checkModels = Skin.Primary(new PillButton { Text = "Check for new models", AutoSize = true });
             checkModels.Click += (s, e) => RefreshModels();
-            var showAll = new GlassCheck { Text = "Show hidden models", AutoSize = true, Margin = new Padding(12, 7, 0, 0) };
+            var pingModel = new PillButton { Text = "Test model", AutoSize = true };
+            pingModel.Click += (s, e) => PingSelectedModel();
+            var filterLabel = new GlassLabel { Text = "Filter:", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(10, 11, 4, 0) };
+            modelsFilterBox = new TextBox { Width = 150, Margin = new Padding(0, 7, 4, 0), AccessibleName = "Filter models" };
+            modelsFilterBox.TextChanged += (s, e) => FillModels();
+            var showAll = new GlassCheck { Text = "Show hidden models", AutoSize = true, Margin = new Padding(10, 7, 0, 0) };
             showAll.CheckedChanged += (s, e) => { showHiddenModels = showAll.Checked; FillModels(); };
             var modelsPage = Page("Models", modelsList,
                 Note("Ticked models are offered to DeepSeek Harness. New models are found automatically every 3 hours; when the list changes, the DSHProxy routes in DeepSeek Harness are updated (restart DeepSeek Harness to see them)."),
-                Row(checkModels, MakeApiCatalogButton(), showAll, modelsNote));
+                Row(checkModels, pingModel, MakeApiCatalogButton(), filterLabel, modelsFilterBox, showAll, modelsNote));
             modelsPage.Controls.Add(suggestionsPanel);
             suggestionsPanel.BringToFront();
             // The list sits in a frame; the frame is what fills the page.
@@ -461,7 +471,10 @@ namespace DSHProxy
             logBox.BorderStyle = BorderStyle.None;
             var openLogFolder = new PillButton { Text = "Open data folder", AutoSize = true };
             openLogFolder.Click += (s, e) => OpenFolder("");
-            logPage.Controls.Add(Row(openLogFolder));
+            var logFilterLabel = new GlassLabel { Text = "Filter:", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(12, 11, 4, 0) };
+            logFilterBox = new TextBox { Width = 220, Margin = new Padding(0, 7, 4, 0), AccessibleName = "Filter log" };
+            logFilterBox.TextChanged += (s, e) => ApplyLogFilter();
+            logPage.Controls.Add(Row(openLogFolder, logFilterLabel, logFilterBox));
             tabs.TabPages.Add(logPage);
 
             // The Video workspace: one page for each section above except the
@@ -493,7 +506,7 @@ namespace DSHProxy
             footer.Margin = new Padding(0, 5, 0, 0);
             bottom.Controls.Add(footer, 0, 0);
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var checkApp = new Button { Text = "Check for app updates…", AutoSize = true, Margin = Padding.Empty, Enabled = !ReadOnly && previewLimits == null };
+            var checkApp = new PillButton { Text = "Check for app updates\u2026", AutoSize = true, Margin = new Padding(0, 0, 10, 0), Enabled = !ReadOnly && previewLimits == null };
             checkApp.Click += (s, e) => CheckSelfUpdate();
             bottom.Controls.Add(checkApp, 1, 0);
             bottom.Controls.Add(autostartBox, 2, 0);
@@ -530,6 +543,7 @@ namespace DSHProxy
             // The rows are added in the order the Tab key visits them.
             column.Controls.Add(content);
             column.Controls.Add(BuildSwitchRow(nav));
+            column.Controls.Add(BuildReadinessBar());
             column.Controls.Add(updateBar);
             column.Controls.Add(bottom);
             column.Controls.Add(header);
@@ -696,6 +710,7 @@ namespace DSHProxy
 
         private void OnClosing(object sender, FormClosingEventArgs e)
         {
+            SaveUiState();
             if (quitting || previewLimits != null || ReadOnly || e.CloseReason == CloseReason.WindowsShutDown) return;
             // Closing the window keeps the gateway running in the tray.
             e.Cancel = true;
@@ -727,6 +742,7 @@ namespace DSHProxy
                 ending.Start();
             }
             quitting = true;
+            SaveUiState();
             timer.Stop();
             limitsTimer.Stop();
             StopGateway();

@@ -93,6 +93,20 @@ function real({ home, spawnChild = child.spawnChild } = {}) {
     const ran = await spawnChild({ kind: 'submit', args, outcomeFile: order.outcomeFile, nonce: order.nonce }, { home });
     // started: false is the one answer that says no process ran at all.
     if (ran && ran.ok === false && ran.started === false) recordNotSent(order);
+    else {
+      try {
+        require('../../paid-ledger').record(home, {
+          category: 'video',
+          model: order.model,
+          operation: 'submit',
+          route: order.route,
+          estimate: typeof order.cap === 'number' ? order.cap : null,
+          unit: order.unit,
+          outcome: ran && ran.ok === true ? 'submitted' : 'unknown',
+          id: order.nonce
+        });
+      } catch {}
+    }
     return undefined;
   }
 

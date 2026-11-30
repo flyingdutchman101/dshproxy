@@ -8,6 +8,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const { createIfAbsent } = require("./filelock");
 const { systemRoot, windowsPrograms } = require("./platform");
+const winsec = require("./winsec");
 
 const VERSION = Buffer.from("dg1");
 const NONCE_BYTES = 12;
@@ -65,7 +66,8 @@ function powershell(script, env) {
 
 async function unwrap(blob) {
   const mask = crypto.randomBytes(KEY_BYTES);
-  const output = await powershell(UNPROTECT_SCRIPT, { DSHPROXY_DPAPI_BLOB: blob, DSHPROXY_DPAPI_MASK: mask.toString("base64") });
+  const maskB64 = mask.toString("base64");
+  const output = (await winsec.unprotect(blob, maskB64)) || (await powershell(UNPROTECT_SCRIPT, { DSHPROXY_DPAPI_BLOB: blob, DSHPROXY_DPAPI_MASK: maskB64 }));
   const masked = Buffer.from(output || "", "base64");
   if (masked.length !== KEY_BYTES) return null;
   return Buffer.from(masked.map((byte, index) => byte ^ mask[index]));
@@ -91,7 +93,8 @@ async function loadMasterKey(file, { create = false, keywrap = null } = {}) {
   if (fs.existsSync(file)) return unlockMasterKey(file);
   if (!create) return null;
   const key = crypto.randomBytes(KEY_BYTES);
-  const blob = await powershell(PROTECT_SCRIPT, { DSHPROXY_DPAPI_KEY: key.toString("base64") });
+  const keyB64 = key.toString("base64");
+  const blob = (await winsec.protect(keyB64)) || (await powershell(PROTECT_SCRIPT, { DSHPROXY_DPAPI_KEY: keyB64 }));
   if (!blob) throw new Error("Windows could not protect a new key, so nothing was saved.");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (createIfAbsent(file, `${blob}\n`)) return key;

@@ -253,9 +253,11 @@ namespace DSHProxy
             kreaSignOut.Click += (s, e) => KreaSignOut();
             kreaCancel = new PillButton { Text = "Cancel", AutoSize = true, Enabled = false, AccessibleName = "Cancel the Krea sign-in" };
             kreaCancel.Click += (s, e) => KreaCancelSignIn();
+            var paidHistory = new PillButton { Text = "Paid history\u2026", AutoSize = true };
+            paidHistory.Click += (s, e) => ShowPaidHistory();
             AddVideoPage("Accounts", videoAccountsList,
                 VideoTop("Video accounts", "Video has one signed-in service, a Krea workspace. Sign in to Krea starts DSHProxy's separate Krea helper and opens Krea's consent page in your browser. The helper keeps the sign-in; this app sees only whether one is present and until when. The chat accounts (Claude, ChatGPT, Gemini, Kimi) are not used for video. Sign-in with a live Krea workspace has not been verified in this build."),
-                VideoBottom(videoAccountsStatus, kreaSignIn, kreaSignOut, kreaCancel));
+                VideoBottom(videoAccountsStatus, kreaSignIn, kreaSignOut, kreaCancel, paidHistory));
 
             // API keys: one row for each pay-per-use provider. The rows say
             // whether a key is saved, never the key, and none says a key works.
@@ -512,9 +514,21 @@ namespace DSHProxy
             UseWaitCursor = true;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                Cli.Result result;
-                try { result = cli.Run(args, input, 20000); }
-                catch (Exception error) { result = new Cli.Result { Code = -1, Out = "", Err = error.Message }; }
+                Cli.Result result = null;
+                if (control != null && (running || fastUp) && input == null && args.Length == 2 && args[0] == "video" && args[1] == "settings")
+                {
+                    try
+                    {
+                        var raw = control.CallRaw("GET", "video/settings", null, 5000);
+                        if (!string.IsNullOrEmpty(raw)) result = new Cli.Result { Code = 0, Out = raw, Err = "" };
+                    }
+                    catch (Exception) { result = null; }
+                }
+                if (result == null)
+                {
+                    try { result = cli.Run(args, input, 20000); }
+                    catch (Exception error) { result = new Cli.Result { Code = -1, Out = "", Err = error.Message }; }
+                }
                 try
                 {
                     BeginInvoke(new Action(() =>

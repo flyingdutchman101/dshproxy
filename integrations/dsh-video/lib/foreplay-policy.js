@@ -6,8 +6,10 @@ export function foreplayAllowed(home, fallback = false) {
   try { return JSON.parse(fs.readFileSync(path.join(home, 'foreplay-tools.json'), 'utf8')).enabled === true }
   catch (error) { return error.code === 'ENOENT' && fallback === true }
 }
-// The DSHProxy data folder, which every part of the plugin shares. HOME comes
-// before USERPROFILE, unlike the gateway on Windows; recorded, not changed.
+// The DSHProxy data folder, which every part of the plugin shares. Matches
+// src/settings.js (os.homedir()): USERPROFILE before HOME on Windows, HOME first on POSIX.
 export function dshproxyHome(settings, host) {
-  return settings.env.DSHPROXY_HOME || path.join(host.env.HOME || host.env.USERPROFILE || os.homedir(), '.dshproxy')
+  const isWin = (host?.platform || process.platform) === 'win32'
+  const base = isWin ? (host.env.USERPROFILE || host.env.HOME) : (host.env.HOME || host.env.USERPROFILE)
+  return settings.env.DSHPROXY_HOME || path.join(base || os.homedir(), '.dshproxy')
 }

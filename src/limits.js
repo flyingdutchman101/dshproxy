@@ -491,7 +491,29 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
     return { code, windowsReset, message: messages[code] || `ChatGPT answered "${code}".` };
   }
 
-  return { read, raw, quotaReset, usedUp, usedUpModels, listResets, useReset, clear: forget };
+  // Synchronous read of the lowest remaining % reported in the cached usage
+  // report for `provider`, or null when no fresh report is cached. Never makes
+  // a network call.
+  function cachedLeft(provider) {
+    if (!provider) return null;
+    for (const slot of [provider, ""]) {
+      const kept = cache.get(slot);
+      if (!kept || now() - kept.at >= cacheMs * 5) continue;
+      const entries = (kept.value?.accounts || []).filter((entry) => entry.provider === provider && !entry.disabled && !entry.error && Array.isArray(entry.windows));
+      if (!entries.length) continue;
+      let best = null;
+      for (const entry of entries) {
+        const reported = entry.windows.map((w) => w?.leftPercent).filter((v) => typeof v === "number" && Number.isFinite(v));
+        if (!reported.length) continue;
+        const accountLowest = Math.min(...reported);
+        best = best === null ? accountLowest : Math.max(best, accountLowest);
+      }
+      if (best !== null) return best;
+    }
+    return null;
+  }
+
+  return { read, raw, quotaReset, usedUp, usedUpModels, listResets, useReset, cachedLeft, clear: forget };
 }
 
 const SECRET_KEY = /token|secret|password|authorization|cookie|api_?key/i;

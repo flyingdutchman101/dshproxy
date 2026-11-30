@@ -27,6 +27,7 @@ const settingsFile = require("./settings");
 const presets = require("./presets");
 const { createDrain } = require("./daemon/drain");
 const { createOfferings } = require("./daemon/offerings");
+const { createExtraRoutes } = require("./daemon/routes");
 
 // The model catalog and the backend's model list are refreshed this often.
 const DISCOVERY_MS = 3 * 60 * 60 * 1000;
@@ -186,6 +187,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   });
 
   const failover = createFailover({ cooldownMs: settings.cooldownMinutes * 60 * 1000, threshold: settings.failureThreshold });
+  const sessions = createSessions({ file: paths.sessions });
   const startedAt = new Date().toISOString();
   // Requests in flight, and stopping. Everything but the port and the backend
   // is let go of first.
@@ -196,29 +198,34 @@ async function start({ home, print = console.log, restart = null, exit = null, b
       for (const timer of timers) clearTimeout(timer);
       order.stop();
       clearTimeout(changeTimer);
+      sessions.flush();
       logins.closeAll();
       fs.rmSync(paths.controlToken, { force: true });
     },
     stopBackend: () => supervisor.stop()
   });
   const { inFlight } = drain;
-  // A rung is skipped until the later of its model's own time and its
-  // account's, when the account is rate-limiting.
   const coolingUntil = (model) => {
     const times = [failover.coolingUntil(model), failover.accountCoolingUntil(offerings.accountOf(model))].filter(Boolean);
     return times.length ? new Date(Math.max(...times)).toISOString() : null;
   };
+  let telemetry = () => ({ inFlightByModel: {}, lastServed: {} });
+  const accountCooling = () => Object.fromEntries(Object.keys(accounts.PROVIDERS).map((k) => [k, failover.accountCoolingUntil(k)]).filter(([, v]) => v).map(([k, v]) => [k, v.toISOString()]));
   const status = () => ({
     version: app.version,
     startedAt,
     origin: state.origin,
     inFlight: inFlight(),
+    ...telemetry(),
+    accountCooling: accountCooling(),
+    noApiLanes: settings.noApiLanes || [],
     backend: { name: lock.name, version: lock.version, port: settings.backendPort, ...supervisor.state() },
     routing: presets.describe(settings.lanes),
     update,
     discovery: { error: discoveryError, harness: harnessNote },
     lanes: Object.entries(settings.lanes).map(([name, ladder]) => ({
       name,
+      allowApi: !(settings.noApiLanes || []).includes(name),
       ladder: ladder.map((model) => ({ model, available: isAvailable(model), coolingUntil: coolingUntil(model) }))
     })),
     accounts: accounts.list(state.authDir).map(({ file, provider, account, disabled }) => ({ provider, account, disabled, primary: settings.primary[provider] === file })),
@@ -419,35 +426,32 @@ async function start({ home, print = console.log, restart = null, exit = null, b
       },
       "POST update/rollback": () => updater.rollback(),
       // Stops this gateway at a moment with nothing in flight (see drain.js).
-      "POST stop": async ({ waitSeconds }, _query, { res }) => drain.answerStop(res, waitSeconds)
+      "POST stop": async ({ waitSeconds }, _query, { res }) => drain.answerStop(res, waitSeconds),
+      ...createExtraRoutes({ current: () => state, settings, failover, status, log, offerings })
     }
   });
 
   const gateway = createGateway({
     upstream: { host: settings.host, port: settings.backendPort },
-    resolve: createResolver({ lanes: () => settings.lanes, isAvailable }),
+    resolve: createResolver({ lanes: () => settings.lanes, isAvailable, noApiLanes: () => settings.noApiLanes || [], isSubscription: (id) => SUBSCRIPTION_IDS.has(id) }),
     describe,
-    // Which account serves a model, and which models can take an image (from
-    // their input lists), from the same snapshot of what is offered.
     accountOf: offerings.accountOf,
     supportsImages: offerings.supportsImages,
     failover,
-    // When a subscription model's quota returns, from the provider's own usage
-    // report (the cached one the Accounts page shows).
+    quotaLeft: (model) => limits.cachedLeft(offerings.accountOf(model)),
+    firstByteTimeoutMs: settings.firstByteTimeoutMs,
     quotaReset: async (model) => {
       const reset = await limits.quotaReset({ accounts: accounts.list(state.authDir), model });
-      // The refusal may mean an account has just run out: let it step aside.
       order.refresh({ ifChosen: true });
       return reset;
     },
-    sessions: createSessions(),
-    // The auto lane shares new conversations across its subscription rungs
-    // (see DEFAULT_LANES.auto); billed API rungs are only ever backups.
+    sessions,
     spreads: (lane, model) => lane === "auto" && SUBSCRIPTION_IDS.has(model),
     log,
     status,
     control
   });
+  telemetry = gateway.telemetry;
 
   // Paid video entries picked in DeepSeek Harness are answered here and never
   // forwarded. Every other request reaches the gateway's own handler

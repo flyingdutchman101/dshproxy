@@ -90,6 +90,7 @@ function create({ home, exposed = () => true, context = {} }) {
             if (typeof item.label !== 'string' || typeof item.id !== 'string') throw new Error('Invalid item');
             return { label: item.label.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300), id: item.id.slice(0, 512) };
           });
+          try { require('../paid-ledger').record(home, { category: 'research', model: 'foreplay', operation: saved.operation || 'search', route: 'foreplay', estimate: items.length || (saved.operation === 'boards' ? 1 : 0), unit: 'credits', outcome: 'completed', id: saved.id }); } catch {}
           return write(items.length ? JSON.stringify({ items }) : 'No Foreplay results. No retry made.');
         }
         if (request.kind !== 'prompt' || request.unfit) return write('Type search TEXT or boards yourself; automation and attachments are not supported.');

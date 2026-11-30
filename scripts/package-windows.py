@@ -25,10 +25,10 @@ REGULAR = ('100644', '100755')
 # The Windows C# sources stay a named list beside app/build.ps1's: the compiler
 # fails on a missing file, and test/structure-desktop.test.js checks that every
 # app/*.cs is named in both. Everything else comes from scripts/kit-manifest.json.
-CSHARP = '''app/DSHProxyApp.cs app/AcpGuardian.cs app/Cli.cs app/SignInDialog.cs app/MainForm.cs
+CSHARP = '''app/DSHProxyApp.cs app/AcpGuardian.cs app/WinSecHelper.cs app/Cli.cs app/SignInDialog.cs app/MainForm.cs
 app/MainForm.Layout.cs app/MainForm.Gateway.cs app/MainForm.Status.cs app/MainForm.Accounts.cs
 app/MainForm.Models.cs app/MainForm.Pickers.cs app/MainForm.Video.cs app/MainForm.VideoKeys.cs
-app/MainForm.Krea.cs app/MainForm.Restart.cs app/MainForm.Setup.cs app/VideoSettings.cs
+app/MainForm.Krea.cs app/MainForm.Restart.cs app/MainForm.Setup.cs app/MainForm.Experience.cs app/VideoSettings.cs
 app/HarnessSetup.cs app/Krea.cs app/GatewayStatus.cs app/IdleStop.cs app/Dialogs.cs app/Skin.cs
 app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/DisplayContract.cs'''.split()
 # Written into the Windows kit under another name, from these tracked files.

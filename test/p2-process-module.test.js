@@ -548,6 +548,11 @@ test('forkExchange says when the child could not be forked, failed, or could not
 
 test('restrictToOwnerOnWindows runs Windows PowerShell from the system folder, hidden, for 15 seconds at most, with the file named in its environment only', (t) => {
   const calls = [];
+  const realLstat = fs.lstatSync;
+  t.mock.method(fs, 'lstatSync', (p, ...rest) => {
+    if (String(p).endsWith('DSHProxyWinSec.exe')) { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }
+    return realLstat.call(fs, p, ...rest);
+  });
   t.mock.method(childProcess, 'execFileSync', (file, args, options) => { calls.push({ file, args, options }); return Buffer.alloc(0); });
   const before = process.env.SystemRoot;
   // This process's own value is what counts; here it is a made-up one, put back afterwards.
@@ -580,7 +585,36 @@ test('restrictToOwnerOnWindows runs Windows PowerShell from the system folder, h
   ].join(';'));
   assert.equal(args[3].includes('reserved.mp3'), false, 'the path is not part of the script');
   assert.deepEqual(options, { env: { SystemRoot: systemRoot, DSHPROXY_RESERVED_OUTPUT: 'D:\\data\\voice-picker\\reserved.mp3' }, windowsHide: true, timeout: 15000 });
+});
 
+test('restrictToOwnerOnWindows uses native DSHProxyWinSec.exe when present on Windows and falls back to PowerShell on error', { skip: process.platform !== 'win32' }, (t) => {
+  const calls = [];
+  const realLstat = fs.lstatSync;
+  t.mock.method(fs, 'lstatSync', (p, ...rest) => {
+    if (String(p).endsWith('DSHProxyWinSec.exe')) return { isFile: () => true };
+    return realLstat.call(fs, p, ...rest);
+  });
+  t.mock.method(childProcess, 'execFileSync', (file, args, options) => {
+    calls.push({ file, args, options });
+    if (calls.length === 2 && String(file).endsWith('DSHProxyWinSec.exe')) throw new Error('helper failed');
+    return Buffer.alloc(0);
+  });
+  const before = process.env.SystemRoot;
+  process.env.SystemRoot = path.join('C:', 'Windows-of-this-test');
+  let systemRoot;
+  try {
+    systemRoot = process.env.SystemRoot;
+    assert.equal(paid.restrictToOwnerOnWindows('D:\\data\\voice-picker\\a.mp3'), undefined);
+    assert.equal(paid.restrictToOwnerOnWindows('D:\\data\\voice-picker\\b.mp3'), undefined);
+  } finally {
+    if (before === undefined) delete process.env.SystemRoot; else process.env.SystemRoot = before;
+  }
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].file.endsWith('DSHProxyWinSec.exe'));
+  assert.deepEqual(calls[0].args, ['private-acl']);
+  assert.deepEqual(calls[0].options, { env: { SystemRoot: systemRoot, DSHPROXY_RESERVED_OUTPUT: 'D:\\data\\voice-picker\\a.mp3' }, windowsHide: true, timeout: 15000 });
+  assert.ok(calls[1].file.endsWith('DSHProxyWinSec.exe'));
+  assert.equal(calls[2].file, path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
 });
 
 // ------------------------------- the write-once file -------------------------------
