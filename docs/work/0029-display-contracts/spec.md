@@ -32,7 +32,7 @@ The audit's size was wrong (about 240 lines of tables, not 1,400), and chat mode
   - `limits`: `{ lowBelow: 30, criticalBelow: 10 }` (strictly below)
   - `apiCatalog`: provider key → name; publisher key → name (the 14 names and 4 OpenRouter aliases both apps hold today); status → guidance sentence
   - `units`: unit key → label for "Billed in"
-- `dshproxy video settings` gains `routeInfo` (route key → `{ label, unit }`) beside `models`, and each model gains `name`, and `company` where V4 allows.
+- `display.video` = `{ routeInfo: { <route>: { label, unit } }, models: { <modelId>: { name, company? } } }` (`company` only where V4 allows). `dshproxy video settings` stays byte for byte as it is: `test/video-entry-settings.test.js` (about L316–325) compares its whole answer, and existing tests are frozen.
 - `dshproxy voice list` is unchanged; the apps call it.
 - Routing presets and login providers are already in `status --json`; Windows uses them instead of its own three buttons' labels.
 - `test/fixtures/display-contract.json` holds `display`, a `video settings` answer and a `voice list` answer exactly as Node produces them for a fixed data folder. A Node test fails when the generator and the file differ. KitChecks decodes the file; a win32-only test passes its text to the C# readers by reflection. A second fixture adds an unknown field and an unknown reason code: all three decode it without failing.
