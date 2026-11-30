@@ -61,3 +61,35 @@ test("the desktop apps do not carry the limit thresholds as numbers of their own
   }
   assert.deepEqual(found, []);
 });
+
+// Tightened after review: every label and sentence the contract carries (a
+// value with a space in it, eight characters or more) is Node's to say. The
+// one exception is the sentence an app shows when it was given no contract at
+// all, which lives in the two files that read the contract.
+const CONTRACT = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "display-contract.json"), "utf8")).display;
+const FALLBACK = { "units not known to this app": ["app/DisplayContract.cs", "app-macos/Sources/DSHProxyKit/DisplayContract.swift"] };
+
+test("the desktop apps do not write out again any label or sentence of the display contract", () => {
+  const values = new Set();
+  const walk = (value) => {
+    if (typeof value === "string") { if (value.length >= 8 && value.includes(" ")) values.add(value); }
+    else if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(CONTRACT);
+  const found = [];
+  for (const name of SOURCES) {
+    const text = fs.readFileSync(path.join(ROOT, name), "utf8");
+    for (const value of values) {
+      if (!text.includes(JSON.stringify(value))) continue;
+      if ((FALLBACK[value] || []).includes(name)) continue;
+      found.push(`${name}: ${JSON.stringify(value)}`);
+    }
+  }
+  assert.ok(values.size > 20, "the contract fixture carries its labels");
+  assert.deepEqual(found, []);
+});
+
+test("the desktop apps do not recognise voice models by an ID prefix of Node's", () => {
+  const found = SOURCES.filter((name) => /["'](scribe_|eleven_)/.test(fs.readFileSync(path.join(ROOT, name), "utf8")));
+  assert.deepEqual(found, []);
+});

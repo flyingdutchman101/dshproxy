@@ -252,7 +252,7 @@ The routes also keep a lid on image-heavy conversations: at most **12 images** a
 
 ## Lanes and routing presets
 
-A lane is one model ID that tries a ladder of real models in order. The ladders come in three ready-made sets, switched on the **Lanes** tab (or with `dshproxy preset use <name>`); switching replaces all five ladders at once and re-applies the DeepSeek Harness routes:
+A lane is one model ID that tries a ladder of real models in order. The ladders come in three ready-made sets, switched on the **Lanes** tab (or with `dshproxy preset use <name>`); switching replaces the ladders of all lanes at once and re-applies the DeepSeek Harness routes:
 
 | Preset | What it does |
 |---|---|

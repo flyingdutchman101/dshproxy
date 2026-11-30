@@ -14,10 +14,10 @@
 | Scout | done | [scout.md](scout.md) |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
 | S1 verify | done | lead reran: 11 of 15 new tests red on the base (the 4 green are compatibility guards), 116 pass 0 fail after; KitChecks unchanged 49/49; `5fd7b33` |
-| S2 verify (CI only) | open | |
-| S3 verify | open | |
-| Gate check, KitChecks, app build | open | |
-| Reviews | open | |
+| S2 verify (CI only) | done | Windows CI probe (draft PR #13, run 46392383593): the C# compiles and the three win32 contract tests pass; only the structural test was red (Swift, S3's); `6dd0395` |
+| S3 verify | done | KitChecks 49 → 52 passed (8 red with the reader stubbed out), app builds, structural test clean for `app-macos/`; `72e32f9` |
+| Gate check, KitChecks, app build | done before FIX1; rerun after | gate pass 30 Nov 10:47; KitChecks 52/52; app builds |
+| Reviews | fix round 1 | (a) other model family, diff only (`gemini-4-carbon-high`): 2 major (README V3 not yet done; Windows voice list ignores `supported`), 4 minor; (b) fresh-context **self-review** that ran KitChecks: 0 blocker, 0 major, 8 minor. The lead tightened the structural test (contract labels and sentences, ID prefixes) and did README V3; the rest in [briefs/FIX1.md](briefs/FIX1.md) |
 | PR, CI, merge | open | |
 
 Lead to-do at integration: add `app/DisplayContract.cs` to `TRACKED` in `scripts/package-windows.py` (beside `app/WindowsApiCatalog.cs`), or the Windows kit does not compile.
@@ -27,6 +27,9 @@ Next step: collect S2 (Windows, worktree `r3-s2-windows`) and S3 (macOS, worktre
 ## Slices
 
 ## Rulings
+
+- Ruling (review): with no contract at all (first paint, `--preview-limits`, an older checkout) the Windows preset buttons are absent, the limit bars uncoloured and the macOS API catalog logos absent — the spec's fallback; no defaults are added, because a default would be the table again.
+- Ruling: the tightened structural check covers every contract value with a space and at least eight characters; bare keys (`moonshot`) are left out because logo keys are per platform. "units not known to this app" is allowed in the two reader files as the no-contract sentence.
 
 - Ruling: S3 and S4 of the plan are one slice (Kit and app together) — because the Kit's decoded contract and the pages that show it change together, and KitChecks covers both.
 - Ruling (S1): V4 names Black Forest Labs for Flux 3 and Creatify for Aurora (from their upstream IDs); Veo and Kling get none (the catalog does not say).
