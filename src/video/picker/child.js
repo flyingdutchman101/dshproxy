@@ -17,7 +17,7 @@
 // and anything a process below this one wrote, never leaves it.
 const fs = require('node:fs');
 const path = require('node:path');
-const childProcess = require('node:child_process');
+const paid = require('./paid-process');
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_ARGS = 16;
@@ -240,13 +240,7 @@ function parseRequest(input) {
 // Creates the file or fails: of any number of writers one succeeds. The bytes
 // are flushed to the disk before this returns.
 function writeOnceFile(file, value) {
-  const handle = fs.openSync(file, 'wx');
-  try {
-    fs.writeSync(handle, `${JSON.stringify(value)}\n`);
-    fs.fsyncSync(handle);
-  } finally {
-    fs.closeSync(handle);
-  }
+  paid.writeOnce(file, value, { existing: 'throw' });
 }
 
 function printLine(line) {
@@ -421,8 +415,7 @@ function environment(source, request, home, platform = process.platform) {
   const given = source !== null && typeof source === 'object' ? source : {};
   const listed = platform === 'darwin' ? MAC_ENVIRONMENT : ENVIRONMENT;
   const names = record(request) && Array.isArray(request.args) && request.args[2] !== WORKSPACE_ROUTE ? [...listed, ...KEY_VARIABLES] : listed;
-  const env = {};
-  for (const name of names) if (typeof given[name] === 'string' && given[name]) env[name] = given[name];
+  const env = paid.environment(given, names, (value) => typeof value === 'string' && value !== '');
   if (typeof home === 'string' && home) env.DSHPROXY_HOME = home;
   return env;
 }
@@ -474,94 +467,50 @@ function checkedLine(request, text) {
 // ignored for it, and when `signal` aborts it is left to finish and to write
 // its outcome file, which is where its result is then found. A request whose
 // signal has already aborted starts nothing.
-function spawnChild(request, { execPath = process.execPath, script = __filename, timeoutMs, signal, home, env = process.env, spawn = childProcess.spawn, platform = process.platform } = {}) {
-  return new Promise((resolve) => {
-    let line;
-    try {
-      line = accepted(request) ? `${JSON.stringify(request)}\n` : null;
-    } catch {
-      line = null;
-    }
-    if (line === null || Buffer.byteLength(line) > MAX_REQUEST_BYTES) return resolve({ ok: false, started: false, why: 'request' });
-    if (signal && signal.aborted) return resolve({ ok: false, started: false, why: 'abandoned' });
-    const submit = request.kind === 'submit';
+async function spawnChild(request, { execPath = process.execPath, script = __filename, timeoutMs, signal, home, env = process.env, spawn = paid.spawnNow(), platform = process.platform } = {}) {
+  let line;
+  try {
+    line = accepted(request) ? `${JSON.stringify(request)}\n` : null;
+  } catch {
+    line = null;
+  }
+  if (line === null || Buffer.byteLength(line) > MAX_REQUEST_BYTES) return { ok: false, started: false, why: 'request' };
+  const submit = request.kind === 'submit';
 
-    let child;
-    try {
-      // The request, and the prompt inside it, travel on standard input only.
-      // Standard error is not read: nothing a process below wrote is passed on.
-      child = spawn(execPath, [script], { env: environment(env, request, home, platform), stdio: ['pipe', 'pipe', 'ignore'], shell: false, windowsHide: true });
-    } catch {
-      return resolve({ ok: false, started: false, why: 'spawn' });
-    }
-
-    let done = false;
-    let timer = null;
-    let size = 0;
-    let chunks = [];
-    const stop = () => { try { child.kill(); } catch { /* it has ended already */ } };
-    const finish = (answer) => {
-      if (done) return;
-      done = true;
-      if (timer) clearTimeout(timer);
-      if (signal) signal.removeEventListener('abort', onAbort);
-      chunks = null;
-      resolve(answer);
-    };
-    function onAbort() {
-      if (submit) {
-        // Left to finish. It must not keep the gateway process from ending.
-        for (const handle of [child, child.stdin, child.stdout]) {
-          try { if (handle && typeof handle.unref === 'function') handle.unref(); } catch { /* nothing to release */ }
-        }
-      } else stop();
-      finish({ ok: false, started: true, why: 'abandoned' });
-    }
-
-    child.on('error', () => {
-      // Without a process id the process never started.
-      if (child.pid === undefined) finish({ ok: false, started: false, why: 'spawn' });
-    });
-    child.stdin.on('error', () => {});
-    child.stdout.on('error', () => {});
-    child.stdout.on('data', (chunk) => {
-      if (done || chunks === null) return;
-      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      size += bytes.length;
-      if (size <= MAX_REQUEST_BYTES) return void chunks.push(bytes);
-      // More than a line can be. For a submit the child is still left alone.
-      chunks = null;
-      if (!submit) {
-        stop();
-        finish({ ok: false, started: true, why: 'output' });
-      }
-    });
-    child.on('close', (code) => {
-      if (done) return;
-      if (code !== 0) return finish({ ok: false, started: true, why: 'exit' });
-      let result = null;
-      try {
-        result = chunks === null ? null : checkedLine(request, new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-      } catch {
-        result = null;
-      }
-      finish(result ? { ok: true, started: true, result } : { ok: false, started: true, why: 'output' });
-    });
-
-    if (signal) signal.addEventListener('abort', onAbort, { once: true });
-    if (!submit && Number.isFinite(timeoutMs) && timeoutMs > 0) {
-      timer = setTimeout(() => {
-        stop();
-        finish({ ok: false, started: true, why: 'timeout' });
-      }, timeoutMs);
-    }
-    // Written once, then closed.
-    try {
-      child.stdin.end(line);
-    } catch {
-      // The process is already gone; its end is reported by 'close' or 'error'.
-    }
+  // The mechanics are paid-process.js's; the rules are handed to it here.
+  const end = await paid.exchange({
+    spawn,
+    command: execPath,
+    args: [script],
+    // The request, and the prompt inside it, travel on standard input only.
+    // Standard error is not read: nothing a process below wrote is passed on.
+    options: { env: environment(env, request, home, platform), stdio: ['pipe', 'pipe', 'ignore'], shell: false, windowsHide: true },
+    input: line,
+    // More than a line can be is too much.
+    maxBytes: MAX_REQUEST_BYTES,
+    timeoutMs,
+    signal,
+    // A submit child is left to finish: no time limit, never stopped.
+    leave: submit,
+    // An error of a process that has a process id is waited through: its end says what happened.
+    processErrors: 'unstarted',
+    streamErrors: 'ignore',
   });
+
+  // Nothing ran: the request was abandoned before the start, or the process could not be started.
+  if (end.how === 'spawn' || end.how === 'error') return { ok: false, started: false, why: 'spawn' };
+  if (end.how === 'abort') return { ok: false, started: end.started, why: 'abandoned' };
+  if (end.how === 'timeout') return { ok: false, started: true, why: 'timeout' };
+  if (end.how === 'overflow') return { ok: false, started: true, why: 'output' };
+  if (end.code !== 0) return { ok: false, started: true, why: 'exit' };
+  let result = null;
+  try {
+    // No output at all here means a submit child said more than a line can be.
+    result = end.stdout === null ? null : checkedLine(request, new TextDecoder('utf-8', { fatal: true }).decode(end.stdout));
+  } catch {
+    result = null;
+  }
+  return result ? { ok: true, started: true, result } : { ok: false, started: true, why: 'output' };
 }
 
 module.exports = { main, start, outcomeOf, reasonOf, argsFor, spawnChild, parseRequest, environment, ENVIRONMENT, MAC_ENVIRONMENT, KEY_VARIABLES, MAX_REQUEST_BYTES };

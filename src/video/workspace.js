@@ -1,6 +1,8 @@
 'use strict';
-const {spawn} = require('node:child_process');
 const path = require('node:path');
+const paid = require('./picker/paid-process');
+// Taken once, when this file is loaded.
+const spawn = paid.spawnNow();
 const {parseQuote} = require('./krea-preset');
 const {workspaceClip} = require('./catalog');
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -46,22 +48,23 @@ function result(req,data) {
 // that wraps the store's key when it is not the login Keychain.
 function helperEnvironment(source,platform=process.platform) {
   const names=platform==='darwin'?['HOME','TMPDIR','DSHPROXY_KEYCHAIN']:['SystemRoot','LOCALAPPDATA','TEMP','TMP','USERPROFILE'];
-  const env={}; for(const name of names) if(source[name]) env[name]=source[name];
-  return env;
+  return paid.environment(source,names,value=>value);
 }
-function invoke(req) {
-  return new Promise((resolve,reject)=>{
-    const env=helperEnvironment(process.env);
-    const child=spawn(process.execPath,[path.join(__dirname,'../../bin/dshproxy-krea.js')],{env,stdio:['pipe','pipe','pipe'],windowsHide:true,shell:false});
-    const unknown='Krea helper did not return a verified result. For a submission the outcome may be unknown; check your workspace before trying again.';
-    let bytes=0, stdout='',stderr='',done=false;
-    const finish=(error,data)=>{if(done)return;done=true;clearTimeout(timer);if(error){child.kill();reject(new Error(error));}else resolve(data);};
-    const timer=setTimeout(()=>finish(unknown),90000);
-    child.once('error',()=>finish(unknown));child.stdin.on('error',()=>finish(unknown));
-    for(const [name,stream] of [['stdout',child.stdout],['stderr',child.stderr]]){stream.setEncoding('utf8');stream.on('data',s=>{bytes+=Buffer.byteLength(s);if(bytes>65536)return finish(unknown);if(name==='stdout')stdout+=s;else stderr+=s;});}
-    child.once('close',code=>{if(code!==0){const msg=({'KREA_LOGIN_REQUIRED':'Krea workspace sign-in required. Run the dedicated helper login explicitly.','KREA_REFUSED':'Krea refused the request; the exact schema, budget, or workspace requirements were not met.'})[stderr.trim()];return finish(typeof msg==='string'?msg:unknown);}
-      try{finish(null,JSON.parse(stdout));}catch{finish(unknown);}});
-    child.stdin.end(JSON.stringify(req)+'\n');
-  });
+// One helper process for one request: written the request as one line, given
+// 90 seconds, and read up to 65,536 bytes of its output and its error output
+// together. The mechanics are paid-process.js's; the rules are handed to it here.
+async function invoke(req) {
+  const unknown='Krea helper did not return a verified result. For a submission the outcome may be unknown; check your workspace before trying again.';
+  const end=await paid.exchange({spawn,command:process.execPath,args:[path.join(__dirname,'../../bin/dshproxy-krea.js')],
+    options:{env:helperEnvironment(process.env),stdio:['pipe','pipe','pipe'],windowsHide:true,shell:false},
+    input:JSON.stringify(req)+'\n',read:['stdout','stderr'],text:'stream',maxBytes:65536,timeoutMs:90000});
+  if(end.how==='spawn') throw end.error;
+  // A helper that is given up is told to stop; one that answered is not.
+  const failed=sentence=>{end.stop();return new Error(sentence);};
+  if(end.how!=='close') throw failed(unknown);
+  if(end.code!==0){const msg=({'KREA_LOGIN_REQUIRED':'Krea workspace sign-in required. Run the dedicated helper login explicitly.','KREA_REFUSED':'Krea refused the request; the exact schema, budget, or workspace requirements were not met.'})[end.stderr.trim()];throw failed(typeof msg==='string'?msg:unknown);}
+  let data;
+  try{data=JSON.parse(end.stdout);}catch{throw failed(unknown);}
+  return data;
 }
 module.exports={request,result,invoke,helperEnvironment};
