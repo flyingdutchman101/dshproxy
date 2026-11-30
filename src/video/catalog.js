@@ -242,4 +242,45 @@ function routesFor(model) {
   return [...routes.filter((route) => route !== WORKSPACE_ROUTE), ...routes.filter((route) => route === WORKSPACE_ROUTE)];
 }
 
-module.exports = { models, quote, routesFor, entries, entry, workspaceClip };
+// How the desktop apps name a route. The workspace route is the signed-in Krea
+// workspace there; an entry's own label keeps the provider's name ("... - Krea").
+const ROUTE_LABELS = Object.freeze({ ...PROVIDERS, [WORKSPACE_ROUTE]: 'Krea workspace' });
+
+// For each route some model has: its label and the unit its entries bill in
+// (USD, plan_credits, workspace_compute_units, or unknown where Node has none).
+function routeInfo() {
+  const info = {};
+  for (const { route, unit } of entries()) {
+    if (info[route] && info[route].unit !== unit) throw new Error(`The video catalog bills ${route} in more than one unit`);
+    info[route] = { label: ROUTE_LABELS[route], unit };
+  }
+  // In the order the providers are listed above, whatever the catalog order.
+  return Object.fromEntries(Object.keys(PROVIDERS).filter((route) => info[route]).map((route) => [route, info[route]]));
+}
+
+// The companies an upstream model ID can name, by the key it begins with
+// ("bytedance/seedance-2.5/botsmart", "bytedance-seedance-v2-fast"). A model
+// gets a company only when one of its own upstream IDs begins with one of
+// these: the vendor is never guessed from the model's name.
+const VENDORS = Object.freeze({
+  bytedance: 'ByteDance',
+  alibaba: 'Alibaba',
+  minimax: 'MiniMax',
+  'black-forest-labs': 'Black Forest Labs',
+  creatify: 'Creatify',
+});
+function companyOf(model) {
+  const ids = Object.values(known(model).routes).flatMap((rows) => Object.values(rows).map((row) => String(row.modelId).toLowerCase()));
+  const key = Object.keys(VENDORS).find((vendor) => ids.some((id) => id.startsWith(`${vendor}/`) || id.startsWith(`${vendor}-`)));
+  return key ? VENDORS[key] : undefined;
+}
+
+// Each model's name, and its company where an upstream ID names it.
+function modelInfo() {
+  return Object.fromEntries(models.map((model) => {
+    const company = companyOf(model);
+    return [model, { name: catalog[model].name, ...(company ? { company } : {}) }];
+  }));
+}
+
+module.exports = { models, quote, routesFor, entries, entry, workspaceClip, routeInfo, modelInfo };
