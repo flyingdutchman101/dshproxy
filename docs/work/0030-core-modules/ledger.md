@@ -15,18 +15,23 @@
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
 | S1 verify | done | lead reran: 4 of 5 new tests red on the base, 154 pass 0 fail after; `4a98ef3` |
 | S3 verify | done | lead reran: the D5 test red on the base (bare `powershell.exe` three times), 199 pass 0 fail 4 skipped after; `8c10941` |
-| S5 verify | open | |
-| S2 verify | open | |
+| S5 verify | done | pure move: the pinning test passed 11/11 before and after; 172 pass 0 fail 1 skipped |
+| S2 verify | done | lead reran: 3 of 5 new tests red on the base (D2, D3, D4; D1 already closed by S1 and pinned at daemon level), 159 pass 0 fail after; `daemon.js` 666 → 484 lines |
 | S4 verify | open | |
 | Gate check, KitChecks | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
 
-Next step: collect S5 (worktree `r4-s5-providers`) and S2 (this worktree); then S4 after R3 is merged.
+Next step: S4 (CLI split) on this worktree, rebased onto `main` (`b52aee4`, R3 merged); then gate, reviews, PR.
 
 ## Slices
 
 ## Rulings
+
+- Ruling (S5): differences between modules kept as they were, not decided: Kimi model owners (`models.js` accepts moonshot|kimi, `trial.js` only moonshot), CLI aliases accepted by the CLI but not by the browser sign-in, provider order differs between login/trial and accounts.
+- Ruling (S5): `daemon.js`'s literal "antigravity" and `catalog.js`'s per-model account stay — outside this release's criteria.
+- Ruling (S2): offerings are worked out lazily, `invalidate()` also re-reads the accounts, and while a snapshot cannot be built the image and account answers are tried again on each call — accepted.
+- Note: rebased onto `main` after R3's merge; the packaging list was merged by hand (`display` from R3, `platform`, `providers`, `daemon/` from R4).
 
 - **Human approval (30 Nov 11:07):** one existing test line changed — `test/p1-async-worker.test.js` L190 also copies `src/platform.js` into its fake install, because the self-updater now loads it at start (D5). The user chose this over keeping PowerShell paths inside `src/self-update/`. No assertion changed. The gate will report this line as needing a human; this entry is that approval.
 - Ruling (S3): `paid-process` now throws its TypeError for an empty or relative `SystemRoot` too, not only an unset one (stricter, pinned behaviour still holds).
