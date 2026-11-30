@@ -427,7 +427,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
       "POST update/rollback": () => updater.rollback(),
       // Stops this gateway at a moment with nothing in flight (see drain.js).
       "POST stop": async ({ waitSeconds }, _query, { res }) => drain.answerStop(res, waitSeconds),
-      ...createExtraRoutes({ current: () => state, settings, failover, status, log, offerings })
+      ...createExtraRoutes({ current: () => state, settings, failover, status, telemetry: () => (telemetry ? telemetry() : {}), log, offerings })
     }
   });
 
@@ -439,7 +439,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     supportsImages: offerings.supportsImages,
     failover,
     quotaLeft: (model) => limits.cachedLeft(offerings.accountOf(model)),
-    firstByteTimeoutMs: settings.firstByteTimeoutMs,
+    firstByteTimeoutMs: () => settings.firstByteTimeoutMs,
     quotaReset: async (model) => {
       const reset = await limits.quotaReset({ accounts: accounts.list(state.authDir), model });
       order.refresh({ ifChosen: true });

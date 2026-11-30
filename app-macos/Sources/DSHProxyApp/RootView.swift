@@ -98,7 +98,7 @@ struct HeaderView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 if store.busy > 0 { ProgressView().controlSize(.small).accessibilityLabel("Working") }
-                Button(store.applying ? "Applying\u{2026}" : "Apply to DeepSeek Harness") { store.applyToHarness() }
+                Button(store.applying ? "Applying\u{2026}" : (store.status?.harnessUnsynced == true ? "Apply to DeepSeek Harness \u{2022}" : "Apply to DeepSeek Harness")) { store.applyToHarness() }
                     .buttonStyle(.borderedProminent)
                     .disabled(store.applying || store.isSample)
                     .help("Writes the DSHProxy routes into every DeepSeek Harness profile and installs the video tools.")

@@ -501,6 +501,8 @@ namespace DSHProxy
                     foreach (var rungItem in Json.Arr(Json.Get(Json.Obj(item), "ladder")))
                         if (Json.Str(Json.Get(Json.Obj(rungItem), "coolingUntil")).Length > 0) coolingCount++;
             }
+            UpdateAccountCooling(Json.Obj(Json.Get(status, "accountCooling")));
+            SyncStallTimeout((int)Math.Round(Json.Num(status, "firstByteTimeoutMs", 90000)));
             UpdateReadiness(running, accountCount, models.Count, Json.Bool(status, "harnessUnsynced"), coolingCount);
             ShowRouting(Json.Obj(Json.Get(status, "routing")));
 

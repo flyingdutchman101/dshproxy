@@ -409,6 +409,114 @@ extension AppStore {
         if sheet == nil { sheetFlow.observe(onScreen: nil) }
         if decision != nil { answer(false) }
     }
+
+    // MARK: Live routing controls, ping, recent traffic, and paid history
+
+    func clearCooldowns() async {
+        guard await needRunning("Clear cooldowns", "Start the gateway first to clear active cooldowns.") else { return }
+        switch await call("POST", "failover/clear", body: [:], timeout: 10) {
+        case .failure(let message):
+            await inform("Clear cooldowns", message, style: .critical)
+        case .success:
+            addLog("Cooldowns and account rate-limit breakers cleared.", .action)
+            say("Cooldowns cleared.")
+            refreshStatus()
+        }
+    }
+
+    func toggleLaneSpillover(_ lane: Lane) async {
+        guard await needRunning("API spillover", "Start the gateway first to change lane spillover.") else { return }
+        let allowApi = !lane.allowApi
+        switch await call("POST", "lanes/spillover", body: ["lane": lane.name, "allowApi": allowApi], timeout: 10) {
+        case .failure(let message):
+            await inform("Lanes", message, style: .critical)
+        case .success:
+            let note = "lane-\(lane.name): paid API spillover \(allowApi ? "enabled" : "disabled (subscriptions only)")."
+            addLog(note, .action)
+            say(note)
+            refreshStatus()
+        }
+    }
+
+    func setFirstByteTimeout(_ ms: Int) async {
+        guard await needRunning("Stall failover", "Start the gateway first to change the stall failover timeout.") else { return }
+        switch await call("POST", "lanes/timeout", body: ["firstByteTimeoutMs": ms], timeout: 10) {
+        case .failure(let message):
+            await inform("Lanes", message, style: .critical)
+        case .success:
+            let label = ms == 0 ? "off" : "\(ms / 1000)s"
+            addLog("First-byte stall failover set to \(label).", .action)
+            say("Stall failover: \(label).")
+            refreshStatus()
+        }
+    }
+
+    func pingModel(_ modelID: String) async {
+        guard await needRunning("Test model", "Start the gateway first to test a model.") else { return }
+        say("Testing \(modelID)...")
+        switch await call("POST", "models/ping", body: ["model": modelID], timeout: 30) {
+        case .failure(let message):
+            await inform("Test model", message, style: .critical)
+        case .success(let answer):
+            let ok = (answer["ok"] as? Bool) ?? false
+            let code = (answer["status"] as? NSNumber)?.intValue ?? 0
+            let ms = (answer["ms"] as? NSNumber)?.intValue ?? 0
+            let err = (answer["error"] as? String) ?? ""
+            let summary = ok ? "\(modelID): OK (HTTP \(code), \(ms) ms)." : "\(modelID): failed (HTTP \(code), \(ms) ms)\(err.isEmpty ? "" : " - \(err)")."
+            addLog("Model test: \(summary)", ok ? .action : .warn)
+            say(summary)
+        }
+    }
+
+    func showRecentTraffic() async {
+        guard await needRunning("Recent traffic", "Start the gateway first to view recent routed traffic.") else { return }
+        switch await call("GET", "recent", query: ["limit": "50"], timeout: 10) {
+        case .failure(let message):
+            await inform("Recent traffic", message, style: .critical)
+        case .success(let answer):
+            let entries = (answer["entries"] as? [[String: Any]]) ?? []
+            let lines: [String] = entries.map { row in
+                let at = (row["at"] as? String) ?? ""
+                let lane = (row["lane"] as? String) ?? ""
+                let model = (row["model"] as? String) ?? ""
+                let code = (row["status"] as? NSNumber)?.intValue ?? 0
+                let ttft = (row["ttftMs"] as? NSNumber)?.intValue ?? 0
+                let failovers = (row["failovers"] as? NSNumber)?.intValue ?? 0
+                let sticky = (row["sticky"] as? Bool) ?? false
+                var tags: [String] = []
+                if sticky { tags.append("sticky") }
+                if failovers > 0 { tags.append("\(failovers) failover\(failovers == 1 ? "" : "s")") }
+                let note = tags.isEmpty ? "" : "  (\(tags.joined(separator: ", ")))"
+                let laneLabel = lane.isEmpty ? "direct" : "lane-\(lane)"
+                return "\(at)  \(laneLabel)  \(model)  HTTP \(code)  \(ttft)ms\(note)"
+            }
+            let text = lines.isEmpty ? "No routed requests recorded yet since the gateway started." : lines.joined(separator: "\n")
+            sheet = .output(OutputSpec(title: "Recent routed traffic", intro: "Last 50 routed requests since the gateway started (metadata only; no prompts or responses).", text: text, footnote: nil, good: true))
+        }
+    }
+
+    func showPaidHistory() async {
+        guard await needRunning("Paid history", "Start the gateway first to view paid request history.") else { return }
+        switch await call("GET", "paid-history", query: ["limit": "100"], timeout: 10) {
+        case .failure(let message):
+            await inform("Paid history", message, style: .critical)
+        case .success(let answer):
+            let entries = (answer["entries"] as? [[String: Any]]) ?? []
+            let lines: [String] = entries.map { row in
+                let at = (row["at"] as? String) ?? ""
+                let category = (row["category"] as? String) ?? ""
+                let model = (row["model"] as? String) ?? ""
+                let route = (row["route"] as? String) ?? ""
+                let outcome = (row["outcome"] as? String) ?? ""
+                let est = (row["estimate"] as? NSNumber)?.doubleValue
+                let unit = (row["unit"] as? String) ?? ""
+                let cost = est.map { String(format: "%.4g", $0) + (unit.isEmpty ? "" : " \(unit)") } ?? "-"
+                return "\(at)  \(category)  \(route.isEmpty ? "-" : route)  \(model)  \(cost)  \(outcome)"
+            }
+            let text = lines.isEmpty ? "No confirmed paid video, voice or Foreplay requests recorded in paid-ledger.jsonl yet." : lines.joined(separator: "\n")
+            sheet = .output(OutputSpec(title: "Recent paid requests", intro: "Metadata only (no prompts, text or keys). Stored in paid-ledger.jsonl inside your data folder.", text: text, footnote: nil, good: true))
+        }
+    }
 }
 
 /// The pending answer of a yes/no sheet; one at a time.

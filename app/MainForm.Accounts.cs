@@ -345,6 +345,8 @@ namespace DSHProxy
             var siblings = (int)Json.Num(account, "siblings", 1);
             if (primary && siblings > 1) title.Controls.Add(new Chip { Text = "Primary", Tint = Theme.Ok, Margin = new Padding(0, 3, 8, 0) });
             title.Controls.Add(new GlassLabel { Text = disabled ? "\u25CF Paused" : "\u25CF Active", AutoSize = true, ForeColor = disabled ? Theme.Muted : Theme.Ok, Margin = new Padding(0, 5, 0, 0) });
+            var coolText = AccountCoolingChipText(Json.Str(Json.Get(account, "provider")));
+            if (coolText != null) title.Controls.Add(new Chip { Text = coolText, Tint = Theme.Warn, Margin = new Padding(8, 3, 0, 0) });
             card.Controls.Add(title, 0, 0);
             card.SetColumnSpan(title, 2);
             card.Controls.Add(emailBelow, 0, 1);

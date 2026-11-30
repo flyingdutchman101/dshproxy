@@ -186,9 +186,11 @@ def regular(path):
     return path.read_bytes()
 
 
-def build(ci_exe=None, ci_guardian=None):
+def build(ci_exe=None, ci_guardian=None, ci_winsec=None):
     if bool(ci_exe) != bool(ci_guardian):
         raise ValueError('Supply both CI executables or neither')
+    if ci_winsec is not None and ci_exe is None:
+        raise ValueError('Supply --ci-exe and --ci-guardian when supplying --ci-winsec')
     sources = windows()
     compare('windows', sources)
     check_untracked_refused()
@@ -216,6 +218,16 @@ def build(ci_exe=None, ci_guardian=None):
                 helper[off+92:off+94] != b'\x03\0' or b'AcpGuardian\0' not in helper):
             raise ValueError('Expected CI-built Windows console ACP guardian')
         files[path.name] = helper
+        if ci_winsec is not None:
+            wpath = Path(ci_winsec).absolute()
+            if wpath.name != 'DSHProxyWinSec.exe':
+                raise ValueError('Expected explicit CI-built DSHProxyWinSec.exe')
+            winsec = regular(wpath)
+            off = int.from_bytes(winsec[60:64], 'little')
+            if (winsec[:2] != b'MZ' or off < 64 or winsec[off:off+4] != b'PE\0\0' or
+                    winsec[off+92:off+94] != b'\x03\0' or b'WinSecHelper\0' not in winsec):
+                raise ValueError('Expected CI-built Windows console security helper')
+            files[wpath.name] = winsec
     out = ROOT/'dist'
     if out.resolve() != out:
         raise ValueError('Unsafe dist directory')
@@ -248,6 +260,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ci-exe', help='Explicit trusted public CI build; never taken from PATH or discovered in the checkout')
     parser.add_argument('--ci-guardian', help='Explicit CI-built companion console executable')
+    parser.add_argument('--ci-winsec', help='Optional explicit CI-built Windows DPAPI/ACL console helper')
     parser.add_argument('--list', action='store_true', help='Print the files the manifest resolves for the Windows kit; build nothing')
     parser.add_argument('--update-list', action='store_true', help='Rewrite scripts/kit-files.txt (both kits) from the manifest; build nothing')
     args = parser.parse_args()
@@ -258,6 +271,6 @@ if __name__ == '__main__':
             update_list()
             print(f'Wrote {KIT_FILES.relative_to(ROOT).as_posix()}')
         else:
-            build(args.ci_exe, args.ci_guardian)
+            build(args.ci_exe, args.ci_guardian, args.ci_winsec)
     except ValueError as error:
         sys.exit(f'package-windows.py: {error}')

@@ -12,7 +12,7 @@ const foreplaySettings = require('../provider-picker/settings');
 const foreplayTools = require('../provider-picker/foreplay-tools');
 const voicePicker = require('../provider-picker/voice');
 
-function createExtraRoutes({ current, settings, failover, status, log, offerings }) {
+function createExtraRoutes({ current, settings, failover, status, telemetry, log, offerings }) {
   return {
     // Full status document without spawning `node bin/dshproxy.js status --json`.
     'GET status-full': () => statusJson({ home: current().home, live: status() }),
@@ -50,6 +50,28 @@ function createExtraRoutes({ current, settings, failover, status, log, offerings
         return { section, enabled: store.enabled(home) };
       }
       throw new Error('Unknown picker section.');
+    },
+
+    // Recent routed requests ring buffer (metadata only, never prompts or bodies).
+    'GET recent': (_body, query) => {
+      const limit = Math.max(1, Math.min(50, Number(query?.limit) || 50));
+      const list = typeof telemetry === 'function' ? telemetry()?.recent : [];
+      return { entries: Array.isArray(list) ? list.slice(0, limit) : [] };
+    },
+
+    // Update the soft first-byte stall failover timeout live (0 disables, else 5000..600000 ms).
+    'POST lanes/timeout': ({ firstByteTimeoutMs }) => {
+      const raw = Number(firstByteTimeoutMs);
+      if (!Number.isFinite(raw) || (raw !== 0 && (raw < 5000 || raw > 600000))) {
+        throw new Error('Stall timeout must be 0 (off) or between 5 and 600 seconds.');
+      }
+      const value = Math.round(raw);
+      const saved = settingsFile.load(current().home);
+      saved.firstByteTimeoutMs = value;
+      settingsFile.save(saved, current().home);
+      settings.firstByteTimeoutMs = value;
+      log(`first-byte stall timeout set to ${value === 0 ? 'off' : `${Math.round(value / 1000)}s`}`);
+      return { ok: true, firstByteTimeoutMs: value };
     },
 
     // Local read-only paid request history (safe metadata only).
