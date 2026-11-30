@@ -216,6 +216,21 @@ func bundleLine(_ fields: String) -> String {
         try expectEqual(status.profiles.map(\.routeCount), [2, 0, 1, 0], "route counts")
         try expectEqual(status.profiles.map(\.modelCount), [19, 0, 3, 0], "model counts")
         try expectEqual(status.profiles.map(\.good), [true, false, false, false], "good")
+        try expectEqual(lane.allowApi, true, "default allowApi is true")
+        try expectEqual(status.firstByteTimeoutMs, 90000, "default firstByteTimeoutMs")
+    }
+
+    await check("Mapping: status --json -> live telemetry, spillover, cooling, harnessUnsynced, stall timeout") {
+        let liveJSON = """
+        {"running":true,"origin":"http://127.0.0.1:8417","home":"/tmp/dsh","inFlight":2,"inFlightByModel":{"claude-opus-5-5":2},"lastServed":{"main":{"model":"claude-opus-5-5"}},"accountCooling":{"claude":"2026-04-17T12:15:00Z"},"harnessUnsynced":true,"firstByteTimeoutMs":45000,"lanes":[{"name":"main","allowApi":false,"ladder":[{"model":"claude-opus-5-5","available":true,"coolingUntil":null}]}],"backend":{"name":"CLIProxyAPI","version":"8.1.8"},"backendLock":{"version":"8.1.8"},"routing":{"active":{"name":"custom","label":"Custom"},"presets":[]},"modelList":[],"models":[],"accounts":[],"providers":[],"apiKeys":{"readable":[],"unreadable":[]},"suggestions":[],"deepseekHarness":{"profiles":[]}}
+        """
+        guard let parsed = FullStatus.parse(liveJSON) else { throw CheckFailure(description: "parse liveJSON gave nil") }
+        try expectEqual(parsed.lanes.first?.allowApi, false, "allowApi=false parsed")
+        try expectEqual(parsed.inFlightByModel["claude-opus-5-5"], 2, "inFlightByModel")
+        try expectEqual(parsed.lastServed["main"], "claude-opus-5-5", "lastServed")
+        try expectEqual(parsed.accountCooling["claude"] != nil, true, "accountCooling date parsed")
+        try expectEqual(parsed.harnessUnsynced, true, "harnessUnsynced")
+        try expectEqual(parsed.firstByteTimeoutMs, 45000, "firstByteTimeoutMs")
     }
 
     await check("Mapping: fast check -> in-flight count and the print without it; Stop/Quit/restart questions") {

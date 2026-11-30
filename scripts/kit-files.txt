@@ -105,6 +105,7 @@ src/backend/updater.js
 src/catalog.js
 src/cli.js
 src/cli/control-client.js
+src/cli/ops.js
 src/cli/start.js
 src/cli/status.js
 src/control.js
@@ -246,6 +247,7 @@ src/backend/updater.js
 src/catalog.js
 src/cli.js
 src/cli/control-client.js
+src/cli/ops.js
 src/cli/start.js
 src/cli/status.js
 src/control.js

@@ -38,6 +38,11 @@ public struct FullStatus: Equatable {
     public var profiles: [HarnessProfile]
     /// How Node's keys and codes read (DisplayContract.swift); `.none` from a checkout that sends none.
     public var display: DisplayContract
+    public var inFlightByModel: [String: Int] = [:]
+    public var lastServed: [String: String] = [:]
+    public var accountCooling: [String: Date] = [:]
+    public var harnessUnsynced: Bool = false
+    public var firstByteTimeoutMs: Int = 90000
 }
 
 public struct BackendUpdate: Equatable {
@@ -82,6 +87,7 @@ public struct Rung: Equatable, Hashable {
 public struct Lane: Equatable, Identifiable {
     public var name: String
     public var rungs: [Rung]
+    public var allowApi: Bool = true
     public var id: String { name }
 }
 

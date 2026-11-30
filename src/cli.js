@@ -12,6 +12,7 @@ const path = require("path");
 const { lookAt, afterLostAnswer, controlToken, askToStop, askGateway } = require("./cli/control-client");
 const { printAccounts, status, statusJson } = require("./cli/status");
 const { start, stopForRestart, rollbackLock } = require("./cli/start");
+const { runFailover, runLane, runPing, runPaidHistory, runRecent } = require("./cli/ops");
 
 // `dshproxy stop --when-idle` waits this long when it is not told.
 const STOP_WAIT_SECONDS = 300;
@@ -55,6 +56,12 @@ Usage:
   dshproxy backend rollback            Go back to the previous CLIProxyAPI version
   dshproxy preset list                 Show the routing presets and the active one
   dshproxy preset use <name>           Switch all lanes to a preset: performance, balanced, cheap
+  dshproxy failover clear              Clear active model cooldowns and account 429 breakers
+  dshproxy lane spillover <lane> on|off  Allow or block paid API backup rungs on one lane
+  dshproxy lane timeout [5..600|off]   Show or set the first-byte stall failover timeout (seconds)
+  dshproxy ping <model>                Send a 1-token health check to a model via the gateway
+  dshproxy recent [--limit N] [--json] Show recent routed requests and failovers
+  dshproxy paid-history [--limit N] [--json]  Show local paid video/voice/research metadata history
 
 Settings and data: ${settingsFile.homeDir()}`;
 
@@ -456,6 +463,16 @@ async function main(argv, out = console.log, io = {}) {
       }
       throw new Error("Usage: dshproxy preset list | dshproxy preset use <performance|balanced|cheap>");
     }
+    case "failover":
+      return runFailover(args, out);
+    case "lane":
+      return runLane(args, out);
+    case "ping":
+      return runPing(args, out);
+    case "paid-history":
+      return runPaidHistory(argv, flags, out);
+    case "recent":
+      return runRecent(argv, flags, out);
     case undefined:
     case "help":
     case "--help":

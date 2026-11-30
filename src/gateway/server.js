@@ -139,6 +139,16 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
   // one account share its rate limit, so the account counts first.
   const busy = new Map();
   const lastServed = new Map();
+  const recent = [];
+  const MAX_RECENT = 50;
+  const recordRecent = (entry) => {
+    recent.unshift(entry);
+    if (recent.length > MAX_RECENT) recent.length = MAX_RECENT;
+  };
+  const resolveTtftMs = () => {
+    const value = typeof firstByteTimeoutMs === "function" ? firstByteTimeoutMs() : firstByteTimeoutMs;
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+  };
   const bump = (key, by) => {
     const left = (busy.get(key) || 0) + by;
     if (left > 0) busy.set(key, left);
@@ -375,14 +385,18 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     if (res.destroyed) return;
     let release = null;
     res.once("close", () => release?.());
+    let failovers = 0;
+    const pinnedUsed = Boolean(pinned && rungs[0] === pinned);
     for (let index = 0; index < rungs.length; index += 1) {
       const model = rungs[index];
       const next = rungs[index + 1];
       release?.();
       release = hold(model);
       let upstreamRes;
+      const attemptStarted = Date.now();
       try {
-        const stallMs = route.lane && next && firstByteTimeoutMs > 0 ? firstByteTimeoutMs : 0;
+        const ttftLimit = resolveTtftMs();
+        const stallMs = route.lane && next && ttftLimit > 0 ? ttftLimit : 0;
         upstreamRes = await forward(req, { ...headers }, prepareBody(raw, model, describe(model)), track, stallMs);
       } catch (error) {
         // The client left and the attempt was cancelled: that says nothing
@@ -390,9 +404,11 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
         if (res.destroyed) return;
         const verdict = failover.report(model, 0);
         if ((verdict.failover || error?.code === "DSHPROXY_TTFT_TIMEOUT") && next) {
+          failovers += 1;
           log(`${label}: ${model} ${error?.code === "DSHPROXY_TTFT_TIMEOUT" ? "stalled before first byte" : verdict.reason}; using ${next}`);
           continue;
         }
+        recordRecent({ at: new Date().toISOString(), lane: route.lane || null, model, status: 502, ttftMs: Date.now() - attemptStarted, failovers, sticky: pinnedUsed && model === pinned });
         unreachable(error);
         return;
       }
@@ -432,6 +448,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
         // Nobody reads this answer any more. It is closed, not read to its
         // end: a body that stalls would otherwise stay open at the backend.
         upstreamRes.destroy();
+        failovers += 1;
         log(`${label}: ${model} ${verdict.reason}${verdict.until ? `, skipped until about ${verdict.until.toLocaleTimeString()}` : ""}; using ${next}`);
         continue;
       }
@@ -486,6 +503,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
       if (res.destroyed) return;
       if (sessionKey && code < 400) sessions.set(sessionKey, model);
       if (route.lane) lastServed.set(route.lane, { model, at: new Date().toISOString(), status: code, ms: Date.now() - startedAt });
+      recordRecent({ at: new Date().toISOString(), lane: route.lane || null, model, status: code, ttftMs: Date.now() - attemptStarted, failovers, sticky: pinnedUsed && model === pinned });
       const extra = { "x-dshproxy-model": model };
       if (route.lane) extra["x-dshproxy-lane"] = route.lane;
       relay(upstreamRes, extra, read);
@@ -532,7 +550,7 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     for (const [key, count] of busy) {
       if (key.startsWith("model:") && count > 0) inFlightByModel[key.slice(6)] = count;
     }
-    return { inFlightByModel, lastServed: Object.fromEntries(lastServed) };
+    return { inFlightByModel, lastServed: Object.fromEntries(lastServed), recent: recent.slice() };
   };
   return server;
 }

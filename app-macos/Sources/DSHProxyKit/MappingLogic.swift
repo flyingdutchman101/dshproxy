@@ -165,7 +165,8 @@ extension FullStatus {
                 let value = JSONValue.dictionary(rung)
                 return Rung(model: JSONValue.string(value["model"]), available: JSONValue.bool(value["available"]), coolingUntil: JSONValue.date(value["coolingUntil"]))
             }
-            return Lane(name: JSONValue.string(lane["name"]), rungs: rungs)
+            let allowApi = lane["allowApi"] == nil ? true : JSONValue.bool(lane["allowApi"])
+            return Lane(name: JSONValue.string(lane["name"]), rungs: rungs, allowApi: allowApi)
         }
         let routingObject = JSONValue.dictionary(root["routing"])
         let active = JSONValue.dictionary(routingObject["active"])
@@ -195,6 +196,21 @@ extension FullStatus {
         let update = updateObject.map {
             BackendUpdate(available: JSONValue.bool($0["available"]), latest: JSONValue.string($0["latest"]), publishedAt: JSONValue.date($0["publishedAt"]))
         }
+        var inFlightByModel: [String: Int] = [:]
+        for (modelID, raw) in JSONValue.dictionary(root["inFlightByModel"]) {
+            if let count = JSONValue.number(raw), count > 0 { inFlightByModel[modelID] = Int(count.rounded()) }
+        }
+        var lastServed: [String: String] = [:]
+        for (laneName, raw) in JSONValue.dictionary(root["lastServed"]) {
+            let model = JSONValue.string(JSONValue.dictionary(raw)["model"])
+            if !model.isEmpty { lastServed[laneName] = model }
+        }
+        var accountCooling: [String: Date] = [:]
+        for (provider, raw) in JSONValue.dictionary(root["accountCooling"]) {
+            if let until = JSONValue.date(raw) { accountCooling[provider] = until }
+        }
+        let harnessUnsynced = JSONValue.bool(root["harnessUnsynced"])
+        let firstByteTimeoutMs = JSONValue.number(root["firstByteTimeoutMs"]).map { Int($0.rounded()) } ?? 90000
         return FullStatus(
             running: JSONValue.bool(root["running"]),
             origin: JSONValue.string(root["origin"]),
@@ -219,7 +235,12 @@ extension FullStatus {
             catalogCheckedAt: JSONValue.date(discovery["fetchedAt"]),
             suggestions: suggestions,
             profiles: profiles,
-            display: DisplayContract.read(root["display"]))
+            display: DisplayContract.read(root["display"]),
+            inFlightByModel: inFlightByModel,
+            lastServed: lastServed,
+            accountCooling: accountCooling,
+            harnessUnsynced: harnessUnsynced,
+            firstByteTimeoutMs: firstByteTimeoutMs)
     }
 
     /// The header's second line while the gateway runs (A:2126).

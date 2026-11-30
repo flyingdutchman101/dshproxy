@@ -293,7 +293,13 @@ final class AppStore: ObservableObject {
         fullRunning = true
         fullWanted = false
         lastFull = Date()
-        let result = await kit.runner.run(["status", "--json"], timeout: 20)
+        var fastResult: CommandResult?
+        if running || fastUp, let raw = await ControlClient(origin: origin, home: kit.locations.home).callRaw("GET", "status-full", timeout: 5), !raw.isEmpty {
+            fastResult = CommandResult(code: 0, stdout: raw, stderr: "", timedOut: false)
+        }
+        let result: CommandResult
+        if let fastResult { result = fastResult }
+        else { result = await kit.runner.run(["status", "--json"], timeout: 20) }
         fullRunning = false
         showStatus(result)
     }

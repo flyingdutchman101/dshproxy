@@ -98,9 +98,15 @@ function askToStop(origin, token, waitSeconds) {
 // One call to the running gateway's control interface. Resolves the JSON it
 // answers; rejects with one sentence for anything else. The token goes into
 // the request header and nowhere else.
-function askGateway(origin, token, name, timeoutMs) {
+function askGateway(origin, token, name, timeoutMs, { method = "POST", body = {} } = {}) {
+  const payload = method === "GET" ? null : JSON.stringify(body ?? {});
+  const headers = { "x-dshproxy-token": token };
+  if (payload !== null) {
+    headers["content-type"] = "application/json";
+    headers["content-length"] = Buffer.byteLength(payload);
+  }
   return new Promise((resolve, reject) => {
-    const request = http.request(`${origin}${CONTROL_PREFIX}${name}`, { method: "POST", agent: false, headers: { "x-dshproxy-token": token, "content-type": "application/json", "content-length": 2 } }, (response) => {
+    const request = http.request(`${origin}${CONTROL_PREFIX}${name}`, { method, agent: false, headers }, (response) => {
       const chunks = [];
       response.on("data", (chunk) => chunks.push(chunk));
       response.on("end", () => {
@@ -119,7 +125,8 @@ function askGateway(origin, token, name, timeoutMs) {
     });
     request.on("error", (error) => reject(new Error(`The gateway could not be reached (${error.code || error.message}).`)));
     request.setTimeout(timeoutMs, () => request.destroy(new Error("no answer in time")));
-    request.end("{}");
+    if (payload !== null) request.end(payload);
+    else request.end();
   });
 }
 

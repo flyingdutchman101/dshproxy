@@ -115,6 +115,19 @@ public struct ControlClient {
         return object
     }
 
+    public func callRaw(_ method: String, _ route: String, timeout: TimeInterval = 5) async -> String? {
+        let tokenFile = home.appendingPathComponent("control.token")
+        guard let text = try? String(contentsOf: tokenFile, encoding: .utf8) else { return nil }
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return nil }
+        guard let url = LoopbackHTTP.url(origin, "/dshproxy/control/" + route) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue(token, forHTTPHeaderField: "x-dshproxy-token")
+        guard let (status, body) = try? await LoopbackHTTP.send(request, timeout: timeout), (200..<300).contains(status) else { return nil }
+        return String(data: body, encoding: .utf8)
+    }
+
     private func encode(_ text: String) -> String {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&=+?#")

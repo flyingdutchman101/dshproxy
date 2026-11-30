@@ -109,6 +109,9 @@ struct AccountCard: View {
             if !account.planText.isEmpty { Chip(text: account.planText, color: .teal).help(account.plan) }
             if account.showsPrimaryChip { Chip(text: "Primary", color: .green) }
             if account.disabled { Chip(text: "\u{25CF} Paused") } else { Chip(text: "\u{25CF} Active", color: .green) }
+            if let until = store.status?.accountCooling[account.provider], until > store.now {
+                Chip(text: "Cooling \(Format.until(until, now: store.now))", color: .orange)
+            }
         }
     }
 
@@ -221,6 +224,10 @@ struct LanesPage: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!store.isRunning || (store.status?.lanes.isEmpty ?? true))
                 .accessibilityLabel("Edit lanes\u{2026}")
+                Button("Clear cooldowns") { Task { await store.clearCooldowns() } }
+                    .disabled(!store.isRunning || store.isSample)
+                Button("Recent traffic\u{2026}") { Task { await store.showRecentTraffic() } }
+                    .disabled(!store.isRunning || store.isSample)
                 Button("Open settings.json\u{2026}") { Task { await store.editLanes() } }
                     .accessibilityLabel("Open settings.json in TextEdit")
             }
@@ -228,19 +235,19 @@ struct LanesPage: View {
                 GatewayStatePanel(store: store, what: "Lanes and their models")
                 Spacer(minLength: 0)
             } else if let status = store.status {
-                presetBox(status.routing)
+                presetBox(status.routing, timeoutMs: status.firstByteTimeoutMs)
                 HStack {
                     Text("Fallback order").font(.headline)
                     Spacer()
                     legend
                 }
-                laneTable(status.lanes)
+                laneTable(status.lanes, inFlight: status.inFlightByModel, lastServed: status.lastServed)
             }
         }
         .pagePadding()
     }
 
-    private func presetBox(_ routing: Routing) -> some View {
+    private func presetBox(_ routing: Routing, timeoutMs: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text("Routing:").bold()
@@ -254,13 +261,26 @@ struct LanesPage: View {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityLabel("Routing preset")
+                Spacer(minLength: 8)
+                Text("Stall failover:").foregroundStyle(.secondary)
+                Picker("Stall failover", selection: Binding(get: { timeoutMs }, set: { ms in Task { await store.setFirstByteTimeout(ms) } })) {
+                    Text("30s").tag(30000)
+                    Text("60s").tag(60000)
+                    Text("90s").tag(90000)
+                    Text("120s").tag(120000)
+                    Text("Off").tag(0)
+                    if ![30000, 60000, 90000, 120000, 0].contains(timeoutMs) { Text("\(timeoutMs / 1000)s").tag(timeoutMs) }
+                }
+                .labelsHidden()
+                .frame(width: 78)
+                .disabled(store.isSample)
             }
             Text(routing.note).font(.callout).foregroundStyle(.secondary)
         }
         .card()
     }
 
-    @ViewBuilder private func laneTable(_ lanes: [Lane]) -> some View {
+    @ViewBuilder private func laneTable(_ lanes: [Lane], inFlight: [String: Int], lastServed: [String: String]) -> some View {
         if lanes.isEmpty {
             Text("No lanes are defined yet. Open settings.json to add one.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -269,7 +289,9 @@ struct LanesPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
                         if index > 0 { Divider() }
-                        LaneRow(lane: lane, now: store.now)
+                        LaneRow(lane: lane, now: store.now, inFlight: inFlight, lastModel: lastServed[lane.name], onToggleSpillover: {
+                            Task { await store.toggleLaneSpillover(lane) }
+                        }, disabled: store.isSample)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,25 +314,43 @@ struct LanesPage: View {
 struct LaneRow: View {
     let lane: Lane
     let now: Date
+    var inFlight: [String: Int] = [:]
+    var lastModel: String? = nil
+    var onToggleSpillover: (() -> Void)? = nil
+    var disabled: Bool = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Text(lane.title)
-                .font(.body.weight(.semibold))
-                .padding(.vertical, 4)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .frame(width: 108, alignment: .leading)
-                .help(lane.title)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(lane.title)
+                    .font(.body.weight(.semibold))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .help(lane.title)
+                if !lane.allowApi { Chip(text: "Subs only", color: .teal) }
+                if let lastModel, !lastModel.isEmpty {
+                    Text("Last: \(lastModel)").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .padding(.vertical, 4)
+            .frame(width: 132, alignment: .leading)
             FlowLayout(spacing: 7, lineSpacing: 6) {
                 ForEach(Array(lane.rungs.enumerated()), id: \.offset) { i, rung in
+                    let active = inFlight[rung.model] ?? 0
+                    let label = active > 0 ? "\(rung.model) [\(active)]" : rung.model
                     HStack(spacing: 3) {
                         if i > 0 { Text("\u{203A}").font(.caption2).foregroundStyle(.secondary).accessibilityHidden(true) }
-                        LadderChip(model: rung.model, state: rung.state, why: rung.why(now: now))
+                        LadderChip(model: label, state: rung.state, why: rung.why(now: now))
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let onToggleSpillover {
+                Button(lane.allowApi ? "Subs only" : "Allow API") { onToggleSpillover() }
+                    .controlSize(.small)
+                    .disabled(disabled)
+                    .help(lane.allowApi ? "Block paid API-key backup rungs on \(lane.title)" : "Allow paid API-key backup rungs on \(lane.title)")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -363,15 +403,31 @@ struct ModelServiceCell: View {
 struct ModelsPage: View {
     @ObservedObject var store: AppStore
     @State private var apiCatalog = false
+    @State private var filterText = ""
+    @State private var selection: String?
 
-    private var rows: [ChatModel] { ChatModel.visible(store.status?.models ?? [], showHidden: store.showHidden) }
+    private var rows: [ChatModel] {
+        let base = ChatModel.visible(store.status?.models ?? [], showHidden: store.showHidden)
+        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return base }
+        return base.filter {
+            $0.id.localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) || $0.account.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeader(title: "Models",
                        note: apiCatalog ? "Browse models by publisher and API service. Refresh checks OpenRouter’s public catalog; other services use local configuration. Browsing does not enable a route." : "Ticked models are offered to DeepSeek Harness. New models are found automatically every 3 hours; when the list changes, the DSHProxy routes in DeepSeek Harness are updated (restart DeepSeek Harness to see them).") {
                 if !apiCatalog {
+                TextField("Filter models\u{2026}", text: $filterText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 150)
                 Toggle("Show hidden models", isOn: $store.showHidden).toggleStyle(.checkbox)
+                Button("Test model") {
+                    if let id = selection { Task { await store.pingModel(id) } }
+                }
+                .disabled(!store.isRunning || selection == nil || store.isSample)
                 Button(store.checkingModels ? "Checking for new models..." : "Check for new models") { Task { await store.checkForModels() } }
                     .buttonStyle(.borderedProminent)
                     .disabled(!store.isRunning || store.checkingModels)
@@ -417,7 +473,7 @@ struct ModelsPage: View {
     }
 
     private var table: some View {
-        Table(rows) {
+        Table(rows, selection: $selection) {
             TableColumn("Offer") { m in
                 Toggle("Offer \(m.id)", isOn: Binding(get: { store.offered(m) }, set: { on in Task { await store.setOffered(m, on) } }))
                     .labelsHidden()
@@ -507,16 +563,26 @@ struct HarnessPage: View {
 
 struct LogPage: View {
     @ObservedObject var store: AppStore
+    @State private var filterText = ""
+
+    private var filteredLog: [LogLine] {
+        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.log }
+        return store.log.filter { $0.text.localizedCaseInsensitiveContains(q) || $0.time.localizedCaseInsensitiveContains(q) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageHeader(title: "Log", note: "Gateway output and what this app did. The gateway also writes dshproxy.log in the data folder.") {
+                TextField("Filter log\u{2026}", text: $filterText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
                 Button("Show data folder in Finder") { store.showInFinder(store.home) }
             }
             ScrollViewReader { proxy in
                 ScrollView([.vertical, .horizontal]) {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(store.log) { l in
+                        ForEach(filteredLog) { l in
                             Text("\(l.time)  \(l.text)")
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(color(l.kind))

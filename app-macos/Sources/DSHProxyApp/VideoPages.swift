@@ -78,6 +78,8 @@ struct VideoAccountsPage: View {
                 DangerButton("Sign out\u{2026}") { Task { await store.kreaSignOut() } }
                     .disabled(store.krea?.signedIn != true || store.videoBusy || store.kreaSignIn != nil)
                     .accessibilityLabel("Sign out of Krea\u{2026}")
+                Button("Paid history\u{2026}") { Task { await store.showPaidHistory() } }
+                    .disabled(!store.isRunning || store.isSample)
             }
             // The route's label and unit are Node's (display.video.routeInfo.krea, display.units); with no
             // contract the row shows the route's key and the units sentence of any other route.

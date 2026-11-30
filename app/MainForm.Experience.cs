@@ -17,9 +17,13 @@ namespace DSHProxy
     internal sealed partial class MainForm
     {
         private readonly Dictionary<string, bool> laneAllowApi = new Dictionary<string, bool>(StringComparer.Ordinal);
+        private readonly Dictionary<string, DateTime> accountCoolingUntil = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private string accountCoolingKey = "";
         private readonly List<string> allLogLines = new List<string>();
         private TextBox modelsFilterBox;
         private TextBox logFilterBox;
+        private ComboBox stallTimeoutCombo;
+        private bool syncingStallTimeout;
         private FlowLayoutPanel readinessBar;
         private LinkLabel readyGatewayLink;
         private LinkLabel readyAccountsLink;
@@ -345,6 +349,165 @@ namespace DSHProxy
             }
             catch (Exception) { }
             return result;
+        }
+
+        // ---------- account-level 429 cooling badge ----------
+
+        private void UpdateAccountCooling(Dictionary<string, object> map)
+        {
+            var print = Json.Serializer.Serialize(map);
+            if (print == accountCoolingKey) return;
+            accountCoolingKey = print;
+            accountCoolingUntil.Clear();
+            foreach (var kv in map)
+            {
+                var until = Format.ParseTime(Json.Str(kv.Value));
+                if (until.HasValue && until.Value > DateTime.Now) accountCoolingUntil[kv.Key] = until.Value;
+            }
+            if (accountsKey != "" && lastAccounts != null && limitsAt.HasValue && !loadingLimits)
+            {
+                accountsKey = "";
+                ShowLimits(lastAccounts);
+            }
+        }
+
+        private string AccountCoolingChipText(string provider)
+        {
+            if (string.IsNullOrEmpty(provider)) return null;
+            DateTime until;
+            if (!accountCoolingUntil.TryGetValue(provider, out until) || until <= DateTime.Now) return null;
+            return "Cooling " + Format.Until(until);
+        }
+
+        // ---------- first-byte stall failover timeout selector ----------
+
+        private static readonly int[] StallTimeoutValues = new[] { 30000, 60000, 90000, 120000, 0 };
+        private static readonly string[] StallTimeoutLabels = new[] { "30s", "60s", "90s", "120s", "Off" };
+
+        private Control BuildStallTimeoutControl()
+        {
+            var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(8, 0, 0, 0) };
+            panel.Controls.Add(new GlassLabel { Text = "Stall failover:", AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 10, 4, 0) });
+            stallTimeoutCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 74, Margin = new Padding(0, 6, 0, 0), AccessibleName = "First-byte stall failover timeout" };
+            foreach (var label in StallTimeoutLabels) stallTimeoutCombo.Items.Add(label);
+            syncingStallTimeout = true;
+            stallTimeoutCombo.SelectedIndex = 2; // 90s default
+            syncingStallTimeout = false;
+            stallTimeoutCombo.SelectedIndexChanged += (s, e) => OnStallTimeoutChanged();
+            panel.Controls.Add(stallTimeoutCombo);
+            return panel;
+        }
+
+        private void SyncStallTimeout(int ms)
+        {
+            if (stallTimeoutCombo == null) return;
+            var best = 2;
+            for (var i = 0; i < StallTimeoutValues.Length; i++)
+            {
+                if (StallTimeoutValues[i] == ms) { best = i; break; }
+            }
+            if (stallTimeoutCombo.SelectedIndex == best) return;
+            syncingStallTimeout = true;
+            stallTimeoutCombo.SelectedIndex = best;
+            syncingStallTimeout = false;
+        }
+
+        private void OnStallTimeoutChanged()
+        {
+            if (syncingStallTimeout || ReadOnly || stallTimeoutCombo == null || stallTimeoutCombo.SelectedIndex < 0) return;
+            var ms = StallTimeoutValues[stallTimeoutCombo.SelectedIndex];
+            if (!running)
+            {
+                Msg.Show(this, "Start the gateway first to change the stall timeout.", "Lanes", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            ControlInBackground("lanes/timeout", new Dictionary<string, object> { { "firstByteTimeoutMs", ms } }, _ =>
+            {
+                AppendLog("First-byte stall timeout set to " + (ms == 0 ? "off" : (ms / 1000) + "s") + ".");
+                RefreshStatus();
+            }, 10000);
+        }
+
+        // ---------- recent routed traffic viewer ----------
+
+        private void ShowRecentTraffic()
+        {
+            if (!running || control == null)
+            {
+                Msg.Show(this, "Start the gateway first to view recent routed traffic.", "Recent traffic", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var dlgIcon = AppIcon.Load(SystemInformation.SmallIconSize))
+            using (var dialog = new Form
+            {
+                Text = "Recent routed traffic",
+                StartPosition = FormStartPosition.CenterParent,
+                ClientSize = new Size(820, 440),
+                MinimumSize = new Size(620, 300),
+                Padding = new Padding(16),
+                Icon = dlgIcon
+            })
+            {
+                var list = new DarkList { View = View.Details, FullRowSelect = true, Dock = DockStyle.Fill };
+                list.Columns.Add("Time", 90);
+                list.Columns.Add("Lane", 110);
+                list.Columns.Add("Model", 220);
+                list.Columns.Add("TTFT", 80);
+                list.Columns.Add("Status", 70);
+                list.Columns.Add("Routing", 210);
+                var note = Note("Last 50 routed requests since the gateway started (metadata only; no prompts or responses).");
+                Action populate = () =>
+                {
+                    list.BeginUpdate();
+                    list.Items.Clear();
+                    try
+                    {
+                        var reply = control.Call("GET", "recent?limit=50", null, 5000);
+                        foreach (var item in Json.Arr(Json.Get(reply, "entries")))
+                        {
+                            var row = Json.Obj(item);
+                            var at = Format.ParseTime(Json.Str(Json.Get(row, "at")));
+                            var timeText = at.HasValue ? at.Value.ToString("HH:mm:ss", CultureInfo.CurrentCulture) : Json.Str(Json.Get(row, "at"));
+                            var lane = Json.Str(Json.Get(row, "lane"));
+                            var model = Json.Str(Json.Get(row, "model"));
+                            var ttft = (int)Math.Round(Json.Num(row, "ttftMs", 0));
+                            var code = (int)Math.Round(Json.Num(row, "status", 0));
+                            var failovers = (int)Math.Round(Json.Num(row, "failovers", 0));
+                            var sticky = Json.Bool(row, "sticky");
+                            var notes = new List<string>();
+                            if (sticky) notes.Add("sticky");
+                            if (failovers > 0) notes.Add(failovers + (failovers == 1 ? " failover" : " failovers"));
+                            var lv = new ListViewItem(new[]
+                            {
+                                timeText,
+                                lane.Length > 0 ? "lane-" + lane : "direct",
+                                model,
+                                ttft + " ms",
+                                code > 0 ? code.ToString(CultureInfo.InvariantCulture) : "-",
+                                string.Join(" \u00B7 ", notes.ToArray())
+                            });
+                            lv.ForeColor = code >= 200 && code < 400 ? (failovers > 0 ? Theme.Warn : Theme.Ok) : Theme.Bad;
+                            list.Items.Add(lv);
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        list.Items.Add(new ListViewItem(new[] { "-", "-", "Could not read recent traffic: " + error.Message, "-", "-", "" }) { ForeColor = Theme.Bad });
+                    }
+                    list.EndUpdate();
+                };
+                var refresh = new PillButton { Text = "Refresh", AutoSize = true };
+                refresh.Click += (s, e) => populate();
+                var close = new PillButton { Text = "Close", AutoSize = true, DialogResult = DialogResult.OK };
+                dialog.Controls.Add(list);
+                dialog.Controls.Add(Row(refresh, close));
+                dialog.Controls.Add(note);
+                dialog.AcceptButton = close;
+                dialog.CancelButton = close;
+                Skin.Apply(dialog);
+                populate();
+                dialog.ShowDialog(this);
+            }
         }
     }
 }

@@ -397,6 +397,8 @@ namespace DSHProxy
             toggleSpill.Click += (s, e) => ToggleSelectedLaneSpillover();
             var clearCool = new PillButton { Text = "Clear cooldowns", AutoSize = true };
             clearCool.Click += (s, e) => ClearCooldowns();
+            var recentBtn = new PillButton { Text = "Recent traffic\u2026", AutoSize = true };
+            recentBtn.Click += (s, e) => ShowRecentTraffic();
             var rawLanes = new PillButton { Text = "Open settings.json", AutoSize = true };
             rawLanes.Click += (s, e) => EditSettings();
             presetRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Dock = DockStyle.Top, Margin = new Padding(0), Padding = new Padding(0, 2, 0, 2) };
@@ -410,7 +412,7 @@ namespace DSHProxy
             lanesTop.Controls.Add(new GlassLabel { Text = Tied("A lane tries each model in order until one answers. Green: can serve. Amber: sitting out after running out of quota. Red: no account or key."), AutoSize = true, Dock = DockStyle.Fill, ForeColor = Theme.Muted, Margin = new Padding(0, 2, 0, 4) }, 0, 0);
             lanesTop.Controls.Add(presetRow, 0, 1);
             lanesTop.Controls.Add(presetNote, 0, 2);
-            tabs.TabPages.Add(Page("Lanes", lanesList, lanesTop, Row(editLanes, toggleSpill, clearCool, rawLanes)));
+            tabs.TabPages.Add(Page("Lanes", lanesList, lanesTop, Row(editLanes, toggleSpill, clearCool, recentBtn, BuildStallTimeoutControl(), rawLanes)));
 
 
             // Models

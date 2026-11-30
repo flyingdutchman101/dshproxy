@@ -8,6 +8,13 @@ public struct CommandResult: Equatable {
     /// Standard error; when the command could not start, the one sentence that says why.
     public let stderr: String
     public let timedOut: Bool
+
+    public init(code: Int32?, stdout: String, stderr: String, timedOut: Bool) {
+        self.code = code
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+    }
 }
 
 public enum Script: String { case dshproxy = "dshproxy.js", krea = "dshproxy-krea.js" }
