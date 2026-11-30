@@ -22,6 +22,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const paid = require('./paid-process');
 
 const FOLDER = 'video-picker';
 const JOURNAL = 'claims.log';
@@ -225,21 +226,9 @@ function writeAll(handle, data) {
 
 // Created once and never changed: of any number of callers in any number of
 // processes one creates the file and the others are told it exists (false).
+// Any other failure throws. The mechanics are paid-process.js's.
 function writeOnce(file, object) {
-  let handle;
-  try {
-    handle = fs.openSync(file, 'wx');
-  } catch (error) {
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
-  try {
-    writeAll(handle, Buffer.from(`${JSON.stringify(object)}\n`, 'utf8'));
-    fs.fsyncSync(handle);
-  } finally {
-    fs.closeSync(handle);
-  }
-  return true;
+  return paid.writeOnce(file, object);
 }
 
 // { found: false } when there is no file; `value` is undefined when the file

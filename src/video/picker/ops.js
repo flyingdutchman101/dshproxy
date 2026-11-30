@@ -14,9 +14,9 @@
 // sent, and that is recorded as the quote's outcome; in every other case the
 // child writes the outcome itself, and a child that ends without one leaves
 // the outcome unknown (flow.js).
-const fs = require('node:fs');
 const catalog = require('../catalog');
 const child = require('./child');
+const paid = require('./paid-process');
 const { unitOf } = require('./entries');
 
 // The Krea helper allows itself 90 seconds; an API request 30 and a saved key
@@ -42,17 +42,10 @@ function entryFor(order) {
 // "Nothing was sent" as the outcome of a quote, for an order whose child was
 // never started. Written once; an outcome that is already there stays.
 function recordNotSent(order) {
-  let handle;
   try {
-    handle = fs.openSync(order.outcomeFile, 'wx');
-    fs.writeSync(handle, `${JSON.stringify({ nonce: order.nonce, state: 'not-sent', reason: 'bad-request' })}\n`);
-    fs.fsyncSync(handle);
+    paid.writeOnce(order.outcomeFile, { nonce: order.nonce, state: 'not-sent', reason: 'bad-request' });
   } catch {
     // without it the outcome reads as unknown, which is never sent again either
-  } finally {
-    if (handle !== undefined) {
-      try { fs.closeSync(handle); } catch { /* nothing to release */ }
-    }
   }
 }
 
