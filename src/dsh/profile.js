@@ -244,6 +244,17 @@ function ensureCredentialRef(home = dshHome(), dryRun = false) {
   }
 }
 
+// The note on a default that sync replaced, as a YAML comment on its model:
+// "dshproxy: lane-google in place of dshproxy-claude/claude-fable-5-2". Route
+// names hold no slash, so the first one separates route and model ID.
+const REPLACED_NOTE = /^\s*dshproxy: (lane-\S+) in place of ([^/\s]+)\/(\S+)\s*$/;
+const replacedNote = (lane, provider, model) => ` dshproxy: ${lane} in place of ${provider}/${model}`;
+function replacedBy(entry) {
+  const node = entry.getIn(["config", "model"], true);
+  const found = YAML.isScalar(node) && typeof node.comment === "string" ? node.comment.match(REPLACED_NOTE) : null;
+  return found && ROUTES[found[2]] ? { lane: found[1], provider: found[2], model: found[3] } : null;
+}
+
 function applyToProfile(profile, models, origin, home = dshHome(), options = {}) {
   const patch = readPatch(profile, home);
   const { doc } = patch;
@@ -297,6 +308,7 @@ function applyToProfile(profile, models, origin, home = dshHome(), options = {})
   // picking one in a chat leaves behind (decision 0008); applying sets a lane
   // again, so that new sessions start on a chat model.
   let repairedDefault = false;
+  let restoredDefault = false;
   const laneNames = Object.keys(options.lanes || {});
   const preferredLane = laneNames.includes("google") ? "google" : laneNames[0];
   const defaultEntry = doc.contents.items.find((item) => YAML.isMap(item) && String(item.get("id") || "") === "agent-default-model");
@@ -306,10 +318,25 @@ function applyToProfile(profile, models, origin, home = dshHome(), options = {})
   // gateway's) is the person's choice and is left as it is.
   const otherProvider = Boolean(defaultProvider) && !ROUTES[defaultProvider];
   const defaultOk = defaultEntry && (otherProvider || (ROUTES[defaultProvider] && defaultProvider !== VIDEO_ROUTE && (chatModels.includes(defaultModel) || defaultModel.startsWith("lane-"))));
-  if (!defaultOk && preferredLane && routes["dshproxy-lanes"]) {
-    const block = doc.createNode({ id: "agent-default-model", name: "@deepseek-ai/dsh-agent-default-model", config: { provider: "dshproxy-lanes", model: laneId(preferredLane) } });
+  // A DSHProxy chat model that is not offered right now (its account paused or
+  // signed out) is replaced by a lane with a note of what it replaced; once the
+  // model is offered again on the same route, the next sync puts it back, as
+  // long as the default is still the lane that was written.
+  const replaced = defaultEntry ? replacedBy(defaultEntry) : null;
+  const offeredOn = (route, id) => route !== VIDEO_ROUTE && Boolean(routes[route]) && routes[route].models.some((entry) => entry.id === id);
+  const defaultBlock = (provider, model, note) => {
+    const block = doc.createNode({ id: "agent-default-model", name: "@deepseek-ai/dsh-agent-default-model", config: { provider, model } });
+    if (note) block.getIn(["config", "model"], true).comment = note;
     if (defaultEntry) doc.contents.items[doc.contents.items.indexOf(defaultEntry)] = block;
     else doc.contents.add(block);
+  };
+  if (replaced && defaultProvider === "dshproxy-lanes" && defaultModel === replaced.lane && offeredOn(replaced.provider, replaced.model)) {
+    defaultBlock(replaced.provider, replaced.model);
+    restoredDefault = true;
+  } else if (!defaultOk && preferredLane && routes["dshproxy-lanes"]) {
+    const lane = laneId(preferredLane);
+    const wasOwnChatModel = ROUTES[defaultProvider] && defaultProvider !== "dshproxy-lanes" && defaultProvider !== VIDEO_ROUTE && Boolean(defaultModel);
+    defaultBlock("dshproxy-lanes", lane, wasOwnChatModel ? replacedNote(lane, defaultProvider, defaultModel) : null);
     repairedDefault = true;
   }
 
@@ -317,8 +344,9 @@ function applyToProfile(profile, models, origin, home = dshHome(), options = {})
   return {
     profile,
     file: patch.file,
-    changed: changed || repairedDefault,
+    changed: changed || repairedDefault || restoredDefault,
     repairedDefault,
+    restoredDefault,
     routes: Object.fromEntries(Object.entries(routes).map(([key, route]) => [key, route.models.length])),
     kept: written.filter((id) => !requested.has(id)),
     text

@@ -34,7 +34,7 @@ That each structural test is a good definition of its release. That is decided w
 
 State (30 Nov 2026, 14:20): all seven releases merged into `main`; CI green on `main` after each merge; the program gate (`.agents/program-gate/gate-program.json`: all seven structural tests on `main`, CI green on the final commit) passed. Done.
 
-Open outside the program: the Harness sync repairs a default model that names a paused DSHProxy model to a lane and does not switch it back on resume (asked 29 Nov, unanswered).
+Follow-up (30 Nov): a default model replaced by a lane because its account was paused now comes back when the model is offered again on the same route, if the default is still that lane (`src/dsh/profile.js`; `test/p8-default-restore.test.js`, red first).
 
 ## Rulings
 
