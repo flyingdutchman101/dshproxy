@@ -13,9 +13,9 @@
 |---|---|---|
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
-| S1 verify (move script, Windows CI) | open | |
+| S1 verify (move script, Windows CI) | move script: only moves (413 chunks, 6 → 26 files); Windows CI: draft PR #16 | |
 | S2 verify (Windows CI) | open | |
-| S3 verify | open | |
+| S3 verify | done | not reproduced; no change; KitChecks 53/53, app builds |
 | Gate check, KitChecks, app build | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
@@ -23,6 +23,9 @@
 Next step: dispatch S1 and S3.
 
 ## Rulings
+
+- **Human approval (30 Nov 12:16):** the structural test's rule for `Cli.Run` found the first static `Run` in any file (AcpGuardian's), so its answer depended on file order; the user approved changing it to read `Cli.Run` itself. Gate re-armed as `gate-r6b.json`; `gate-r6`'s baseline (structure red) stands for the red start.
+- Ruling (S3): D5 not reproduced on macOS 26 (a sheet swap replaces the content in place; `onDismiss` does not fire; the two `decide()` callers run in one task guarded by `applying`). Nothing changed. Recorded, not fixed: on macOS 13–15 an item swap might call `onDismiss` (untested); the Apply task's later sheet writes can replace an Add-account sheet opened from the menu bar while it runs.
 
 - Ruling: the macOS app gets no leak work — the scout found no leak (processes use posix_spawn and close every descriptor, URL sessions are invalidated per call, tasks and observers are cancelled or app-lived).
 - Ruling: the Process handles of explorer, notepad and the browser (once per click) and the ImageList source bitmaps (once) are left.

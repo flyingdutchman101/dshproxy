@@ -42,8 +42,10 @@ test("fonts are made in Skin.cs or in a field, never once per list row", () => {
 
 test("a timed-out CLI command is ended with its whole process tree", () => {
   // Cli.Run kills node only today; its children would keep running.
-  const text = cs().map((name) => fs.readFileSync(path.join(APP, name), "utf8")).join("\n");
-  const run = text.match(/static\s+[\w<>\[\],\s]+\s+Run\s*\([\s\S]*?\n    \}\n/);
+  // Read Cli.Run itself: other types (AcpGuardian) have a static Run too.
+  const source = cs().map((name) => fs.readFileSync(path.join(APP, name), "utf8").replace(/\r/g, "")).join("\n");
+  const cli = source.slice(source.search(/\bclass\s+Cli\b/));
+  const run = cli.match(/static\s+[\w<>\[\],\s]+\s+Run\s*\([\s\S]*?\n    \}\n/);
   assert.ok(run, "Cli.Run is found");
   assert.ok(!/\.Kill\(\)/.test(run[0]), "Cli.Run does not call Process.Kill() on the node process alone");
 });
