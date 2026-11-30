@@ -327,7 +327,7 @@ extension AppStore {
             if AppStore.deepSeekHarnessRunning() {
                 guard await decide(.harnessWait), !quitting else {
                     if !quitting {
-                        addLog("Video tools: not installed. The step was skipped while DeepSeek Harness was open.")
+                        addLog("Video tools: not installed. The step was skipped.")
                         await showApplyResult(setup.summary(applied: text, outcome: .skipped, install: nil, folder: folder))
                     }
                     return
@@ -351,7 +351,7 @@ extension AppStore {
     /// the answer was no, and the log says why.
     func decide(_ kind: SheetKind) async -> Bool {
         guard showSheet(kind, by: .decision) else {
-            addLog("Apply to DeepSeek Harness: the question could not be shown while another sheet is open, so that step was skipped.", .warn)
+            addLog("Apply to DeepSeek Harness: stopped before writing anything, because its question could not be shown while another sheet is open.", .warn)
             return false
         }
         decisionSheetID = kind.id
@@ -379,7 +379,11 @@ extension AppStore {
     @discardableResult
     func showSheet(_ kind: SheetKind, by actor: SheetActor) -> Bool {
         sheetFlow.observe(onScreen: sheet?.id)
-        guard sheetFlow.show(kind.id, by: actor) else { return false }
+        guard sheetFlow.show(kind.id, by: actor) else {
+            // Never silent: the person's sheet stays and the log keeps what was not shown.
+            addLog("DSHProxy: a sheet was not shown because another sheet is open; the step went on without it and the log keeps the result.", .warn)
+            return false
+        }
         sheet = kind
         return true
     }

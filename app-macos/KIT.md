@@ -25,7 +25,7 @@ swift run --package-path app-macos KitChecks IdleStop   # only the checks whose 
 ```
 
 Each check prints one line (`ok    <name> (<seconds> s)` or `FAIL  <name>: <why>`). Then a count line
-(`58 checks ran.`, or with a word `4 of 58 checks ran (names containing "IdleStop").`) and last, always,
+(`59 checks ran.`, or with a word `4 of 59 checks ran (names containing "IdleStop").`) and last, always,
 `N passed, M failed`, which CI and tools read. The exit code is 0 when every check that ran passed, 1 when one
 failed or when the word matched no check name (so a mistyped word is not a green run), 2 for more than one argument.
 The word is matched anywhere in a check's name, ignoring case; it selects checks, not files. The names
@@ -47,7 +47,7 @@ gateway ignoring SIGTERM.
 | `LoginItem.swift` | 6c. `LoginItem` (start at login) | 1 |
 | `Mapping.swift` | 7. Mapping, with the Antigravity CLI, provider picker, voice, video and Krea checks | 23 |
 | `DisplayContract.swift` | 8. The display contract (and the voice medical-note check) | 4 |
-| `SheetFlow.swift` | 12. The sheet flow: who may show and clear a sheet while Apply runs | 5 |
+| `SheetFlow.swift` | 9. The sheet flow: who may show and clear a sheet while Apply runs | 6 |
 
 `main.swift` calls each file's `check…()` function in this order, the order the checks ran in when they were one
 file. A new check goes into its subject's function; a new subject is a new file plus one line in the runner.
@@ -258,5 +258,5 @@ The rule is `docs/work/0034-mac-sheet-flow/spec.md`: the task may show or clear 
 sheet, the person may always show, a decision may also replace the task's or another decision's sheet. The app
 keeps `sheet` as it was: the Apply task, `decide`/`answer` and the window's dismissal use this model, and every
 other sheet site (keys, lanes, reset, route, output) still writes `sheet` directly, as the person's own action.
-Check 12, red first against a plain optional id with no owner: the task replaced the person's sheet and a stale
+Check 12, red first against a stand-in with the old rule (one optional id, no owner; the app's own old code was the same shape): the task replaced the person's sheet and a stale
 answer closed it; the five checks then pass.

@@ -170,7 +170,13 @@ for (const [name, state, message] of [
     // than that (docs/work/0026-persistence/ledger.md), so the test flaked
     // without anything being wrong. Generous, because a slow machine is not a
     // defect.
-    assert.ok(Date.now() - started < 15000, 'the call was not ended in time');
+    // The one-second limit is asserted through the sentence above, which is built
+    // from the configured value; an uncut call (the default is ten seconds) would
+    // still say "1 seconds", so the elapsed time must stay well under ten. Eight
+    // seconds of slack, because starting the stand-in under a load average of
+    // 22–25 once took longer than the three seconds this bound used to allow
+    // (docs/work/0026-persistence/ledger.md).
+    assert.ok(Date.now() - started < 9000, 'the call was not ended in time');
     assert.deepEqual(fs.readdirSync(dir), []);
     assert.deepEqual(fake.calls().map((one) => one.args[0]), ['find-generic-password']);
   });

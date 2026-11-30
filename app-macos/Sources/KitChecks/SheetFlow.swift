@@ -30,6 +30,19 @@ import Foundation
         try expectEqual(declined.current, SheetFlow.Shown(id: "add", by: .person), "the person's sheet is still up")
     }
 
+    await check("Sheet flow: a decision's yes hands over only its own sheet, never one the person opened over it") {
+        var flow = SheetFlow()
+        try expect(flow.show("checklist", by: .decision), "the decision's sheet")
+        flow.observe(onScreen: "add")
+        flow.handToTask("checklist")
+        try expectEqual(flow.current, SheetFlow.Shown(id: "add", by: .person), "the person's sheet is still the person's after the decision's yes")
+
+        var own = SheetFlow()
+        try expect(own.show("checklist", by: .decision), "the decision's sheet")
+        own.handToTask("checklist")
+        try expectEqual(own.current, SheetFlow.Shown(id: "checklist", by: .task), "its own sheet goes to the task")
+    }
+
     await check("Sheet flow: closing the person's sheet lets the task show again; a stale dismiss does nothing") {
         var flow = SheetFlow()
         try expect(flow.show("apply-busy", by: .task), "the task's busy sheet")
