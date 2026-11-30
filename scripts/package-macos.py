@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline, ad-hoc signed macOS kit. Run on a Mac able to execute the target architecture:
 python3 scripts/package-macos.py [--arch arm64|x86_64]. Requires Apple CLT, Node 22+
-and the project's locked YAML already installed. Does not use Git, npm or identities.
+and the project's locked YAML already installed. Reads the file list from Git's
+index (scripts/kit-manifest.json); does not use npm or identities.
 """
 import argparse
 import hashlib
@@ -29,10 +30,9 @@ def regular(path):
 
 
 def payload(runtime):
-    # Shared, explicit runtime file allowlist only. Loading the manifest does not run the Windows packager.
-    manifest = runpy.run_path(str(ROOT/'scripts/package-windows.py'))
-    files = {n for n in manifest['TRACKED'] | manifest['AUTO']
-             if not n.startswith(('app/', 'src/self-update/')) or n.startswith('app/logos/')}
+    # scripts/kit-manifest.json with its macOS rule, resolved against Git's index by
+    # the Windows packager's resolver. Loading it does not run the Windows packager.
+    files = runpy.run_path(str(ROOT/'scripts/package-windows.py'))['kit'](macos=True)
     data = {name: regular(ROOT/name) for name in files}
     lock = json.loads(data['package-lock.json'])['packages']
     dep = lock['node_modules/yaml']

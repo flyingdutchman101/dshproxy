@@ -1,0 +1,31 @@
+{
+  "about": "Which tracked files the Windows and macOS kits carry. scripts/package-windows.py resolves it against `git ls-files --stage` (stage 0, regular files only); scripts/package-macos.py applies the macOS rule on top. Globs: `*` stays inside one folder, `**` spans folders. A resolved file whose extension is not in `extensions`, and whose path is not in `exact`, stops the build, so no fixture, secret, evidence file or script enters a kit unnoticed. The Windows C# sources are not here: they stay a named list in package-windows.py, beside app/build.ps1's (docs/work/0033-packaging/spec.md).",
+  "include": [
+    "LICENSE",
+    "package.json",
+    "package-lock.json",
+    "backend.lock.json",
+    "bin/**",
+    "src/**",
+    "integrations/dsh-video/**",
+    "app/build.ps1",
+    "app/icon/DSHProxy.ico",
+    "app/icon/NOTICE.md",
+    "app/icon/favicon-32.png",
+    "app/logos/**"
+  ],
+  "exclude": [
+    "**/test/**",
+    "**/testing/**",
+    "**/fixtures/**",
+    "**/*.test.js",
+    "**/*.test.cjs",
+    "**/*.test.mjs"
+  ],
+  "extensions": [".js", ".cjs", ".mjs", ".json", ".md", ".yml", ".svg", ".png", ".ico"],
+  "exact": ["LICENSE", "app/build.ps1"],
+  "macos": {
+    "drop": ["app/**", "src/self-update/**"],
+    "keep": ["app/logos/**", "app/icon/favicon-32.png"]
+  }
+}

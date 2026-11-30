@@ -6,33 +6,84 @@ users extract the kit and run Build-Windows.cmd; only CI explicitly supplies a P
 """
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN = 'integrations/dsh-video/'
 PUBLIC_ICON = '8edf565731e7fe24d8d489807c8f4df9f115713fe46d2fe0d7beb259b6ebedff'
-# Exact paths only: a new tracked fixture, secret, evidence file or script cannot
-# enter the kit merely because it lives in a runtime directory.
-TRACKED = set('LICENSE package.json package-lock.json backend.lock.json bin/dshproxy.js bin/dshproxy-krea.js app/DSHProxyApp.cs app/AcpGuardian.cs app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/DisplayContract.cs app/Cli.cs app/Dialogs.cs app/GatewayStatus.cs app/HarnessSetup.cs app/IdleStop.cs app/Krea.cs app/MainForm.Accounts.cs app/MainForm.Gateway.cs app/MainForm.Krea.cs app/MainForm.Layout.cs app/MainForm.Models.cs app/MainForm.Pickers.cs app/MainForm.Restart.cs app/MainForm.Setup.cs app/MainForm.Status.cs app/MainForm.Video.cs app/MainForm.VideoKeys.cs app/MainForm.cs app/SignInDialog.cs app/VideoSettings.cs app/Skin.cs app/build.ps1 app/icon/DSHProxy.ico app/icon/NOTICE.md app/logos/SOURCE.md src/voice/README.md'.split())
-TRACKED.update('app/logos/'+name+'.png' for name in 'alibaba antigravity bytedance claude codex deepseek kimi krea minimax mistral moonshot openrouter qwen zai'.split())
-TRACKED.update(PLUGIN+name for name in '''FOREPLAY.md README.md cordis.patch.yml icon.svg index.js locale/en.json package.json runner.cjs lib/antigravity-picker.js lib/antigravity-setup.js lib/bridge.js lib/config.js lib/foreplay-policy.js lib/foreplay.js lib/submit.js lib/tools.js'''.split())
-for subdir, names in {
-    '': 'accounts api-catalog app catalog cli control daemon default-lanes display filelock keywrap-darwin lanes limits login models platform presets primary providers secrets settings',
-    'antigravity-cli/': 'client desktop process-tree provider setup-platform setup', 'backend/': 'config install management supervisor trial updater',
-    'cli/': 'control-client start status', 'daemon/': 'drain offerings', 'dsh/': 'bundle profile', 'gateway/': 'content failover request server sessions', 'krea-helper/': 'mcp oauth',
-    'provider-picker/': 'foreplay-child foreplay-tools index settings voice-child voice', 'research/': 'command',
-    'self-update/': 'candidate command desktop-host desktop-worker install-worker install result',
-    'video/': 'catalog command elevenlabs keys krea-preset settings transport workspace',
-    'video/picker/': 'child classify cli entries flow http index ops paid-process settings store stream',
-    'voice/': 'catalog command io picker transport websocket',
-}.items():
-    TRACKED.update('src/'+subdir+name+'.js' for name in names.split())
-AUTO = {PLUGIN+'lib/auto-'+name for name in '''dispatch.js host.js native-authority.js native-connection.js native-turn.js native.js picker.js role.cjs routing.cjs work.cjs'''.split()}
+MANIFEST = ROOT/'scripts/kit-manifest.json'
+REGULAR = ('100644', '100755')
+# The Windows C# sources stay a named list beside app/build.ps1's: the compiler
+# fails on a missing file, and test/structure-desktop.test.js checks that every
+# app/*.cs is named in both. Everything else comes from scripts/kit-manifest.json.
+CSHARP = '''app/DSHProxyApp.cs app/AcpGuardian.cs app/Cli.cs app/SignInDialog.cs app/MainForm.cs
+app/MainForm.Layout.cs app/MainForm.Gateway.cs app/MainForm.Status.cs app/MainForm.Accounts.cs
+app/MainForm.Models.cs app/MainForm.Pickers.cs app/MainForm.Video.cs app/MainForm.VideoKeys.cs
+app/MainForm.Krea.cs app/MainForm.Restart.cs app/MainForm.Setup.cs app/VideoSettings.cs
+app/HarnessSetup.cs app/Krea.cs app/GatewayStatus.cs app/IdleStop.cs app/Dialogs.cs app/Skin.cs
+app/WindowsLaneEditor.cs app/WindowsApiCatalog.cs app/DisplayContract.cs'''.split()
+
+
+def glob(pattern):
+    # `*` stays inside one folder; `**` spans any number of folders (also none).
+    out, i = '', 0
+    while i < len(pattern):
+        if pattern.startswith('**/', i):
+            out, i = out + '(?:.*/)?', i + 3
+        elif pattern.startswith('**', i):
+            out, i = out + '.*', i + 2
+        elif pattern[i] == '*':
+            out, i = out + '[^/]*', i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r'\Z')
+
+
+def matches(name, patterns):
+    return any(glob(p).match(name) for p in patterns)
+
+
+def index():
+    """Git's index as {path: mode}; refuses unmerged entries."""
+    rows = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--stage', '-z']).decode().split('\0')
+    modes = {}
+    for row in filter(None, rows):
+        meta, name = row.split('\t', 1)
+        mode, _, stage = meta.split()
+        if stage != '0':
+            raise ValueError(f'Unmerged or unsupported index entry: {name}')
+        modes[name] = mode
+    return modes
+
+
+def kit(macos=False, modes=None):
+    """The tracked paths scripts/kit-manifest.json selects, after its checks.
+
+    The macOS rule is applied when macos is true; the C# list is not included."""
+    manifest = json.loads(regular(MANIFEST))
+    modes = index() if modes is None else modes
+    names = {n for n in modes if matches(n, manifest['include']) and not matches(n, manifest['exclude'])}
+    if macos:
+        rule = manifest['macos']
+        names = {n for n in names if not matches(n, rule['drop']) or matches(n, rule['keep'])}
+    for name in sorted(names):
+        if modes[name] not in REGULAR:
+            raise ValueError(f'Unmerged or unsupported index entry: {name}')
+        if name not in manifest['exact'] and os.path.splitext(name)[1] not in manifest['extensions']:
+            raise ValueError(f'Refusing a kit file whose extension is not allowed: {name}')
+    exact = {p for p in manifest['include'] if '*' not in p}
+    if macos:
+        exact = {n for n in exact if not matches(n, manifest['macos']['drop']) or matches(n, manifest['macos']['keep'])}
+    missing = exact - names
+    if missing:
+        raise ValueError(f'Missing tracked release inputs: {sorted(missing)}')
+    return names
 
 
 def regular(path):
@@ -45,19 +96,12 @@ def regular(path):
 def build(ci_exe=None, ci_guardian=None):
     if bool(ci_exe) != bool(ci_guardian):
         raise ValueError('Supply both CI executables or neither')
-    index = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--stage', '-z']).decode().split('\0')
-    regular_index = set()
-    for row in filter(None, index):
-        meta, name = row.split('\t', 1)
-        mode, _, stage = meta.split()
-        if stage != '0' or (name in TRACKED | AUTO and mode not in ('100644','100755')):
-            raise ValueError(f'Unmerged or unsupported index entry: {name}')
-        if mode in ('100644','100755'):
-            regular_index.add(name)
-    missing = (TRACKED | AUTO | {'scripts/Build-Windows.cmd', 'scripts/WINDOWS-QUICKSTART.txt'}) - regular_index
+    modes = index()
+    names = kit(modes=modes) | set(CSHARP)
+    missing = {n for n in (*CSHARP, 'scripts/Build-Windows.cmd', 'scripts/WINDOWS-QUICKSTART.txt') if modes.get(n) not in REGULAR}
     if missing:
         raise ValueError(f'Missing tracked release inputs: {sorted(missing)}')
-    files = {name: regular(ROOT/name) for name in TRACKED | AUTO}
+    files = {name: regular(ROOT/name) for name in names}
     icon = files['app/icon/DSHProxy.ico']
     if hashlib.sha256(icon).hexdigest() != PUBLIC_ICON:
         raise ValueError('Refusing unrecognized app icon')
