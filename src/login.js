@@ -10,6 +10,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const { URL } = require("url");
+const providers = require("./providers");
 
 // The app icon for the browser tab, inlined so the page needs no second request.
 let faviconTag = "";
@@ -20,12 +21,13 @@ try {
   // no icon: the browser shows its default
 }
 
-const PROVIDERS = {
-  claude: { label: "Claude", route: "anthropic-auth-url", backendName: "anthropic", callback: { port: 54545, path: "/callback" } },
-  codex: { label: "ChatGPT (Codex)", route: "codex-auth-url", backendName: "codex", callback: { port: 1455, path: "/auth/callback" } },
-  antigravity: { label: "Gemini (Antigravity)", route: "antigravity-auth-url", backendName: "antigravity", callback: { port: 51121, path: "/oauth-callback" } },
-  kimi: { label: "Kimi", route: "kimi-auth-url", backendName: "kimi", callback: null }
-};
+// The sign-in facts of each provider. The browser sign-in lists them in its
+// own order (in its error message) and, unlike the CLI, takes no aliases.
+const ORDER = ["claude", "codex", "antigravity", "kimi"];
+const PROVIDERS = Object.fromEntries(ORDER.map((key) => {
+  const { label, signIn } = providers.PROVIDERS[key];
+  return [key, { label, route: signIn.route, backendName: signIn.backendName, callback: signIn.callback }];
+}));
 
 const SESSION_MS = 5 * 60 * 1000;
 

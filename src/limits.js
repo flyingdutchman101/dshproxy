@@ -1,6 +1,13 @@
 // Subscription limits: how much of each window (5-hour, weekly, monthly) is
 // left and when it resets. Each provider's usage endpoint is called by the
 // backend with the account's own token, so DSHProxy never handles tokens.
+// The addresses and headers of each provider's usage calls are in
+// providers.js; reading the replies is done here.
+
+const { PROVIDERS } = require("./providers");
+const CODEX_USAGE = PROVIDERS.codex.usage;
+const CLAUDE_USAGE = PROVIDERS.claude.usage;
+const ANTIGRAVITY_USAGE = PROVIDERS.antigravity.usage;
 
 const WINDOW_KIND = { short: "short", daily: "daily", weekly: "weekly", monthly: "monthly", other: "other" };
 const KIND_ORDER = ["short", "daily", "weekly", "monthly", "other"];
@@ -232,7 +239,7 @@ function parseAntigravityModels(json, wanted, now = Date.now()) {
     .filter(Boolean);
 }
 
-const ANTIGRAVITY_HEADERS = { "Content-Type": "application/json", "User-Agent": "antigravity/hub/2.9.1 windows/amd64", Authorization: "Bearer $TOKEN$" };
+const ANTIGRAVITY_HEADERS = ANTIGRAVITY_USAGE.header;
 
 // The body of a call the backend made, or an error with the upstream status.
 function bodyOf(reply, what) {
@@ -246,10 +253,10 @@ function bodyOf(reply, what) {
   }
 }
 
-const CHATGPT = "https://chatgpt.com/backend-api";
+const CHATGPT = CODEX_USAGE.base;
 
 function codexHeader(details, extra = {}) {
-  const header = { Authorization: "Bearer $TOKEN$", Accept: "application/json", "User-Agent": "codex-cli", ...extra };
+  const header = { ...CODEX_USAGE.header, ...extra };
   if (details.accountId) header["ChatGPT-Account-Id"] = details.accountId;
   return header;
 }
@@ -257,7 +264,7 @@ function codexHeader(details, extra = {}) {
 // Returns { windows, resets }.
 async function fetchWindows({ management, account, authIndex, details, wantedModels, now }) {
   if (account.provider === "codex") {
-    const json = bodyOf(await management.apiCall({ authIndex, url: `${CHATGPT}/wham/usage`, header: codexHeader(details) }), "ChatGPT");
+    const json = bodyOf(await management.apiCall({ authIndex, url: CODEX_USAGE.url, header: codexHeader(details) }), CODEX_USAGE.service);
     return { windows: parseCodex(json, now), resets: codexResets(json) };
   }
   const windows = await fetchOtherWindows({ management, account, authIndex, details, wantedModels, now });
@@ -266,24 +273,24 @@ async function fetchWindows({ management, account, authIndex, details, wantedMod
 
 async function fetchOtherWindows({ management, account, authIndex, details, wantedModels, now }) {
   if (account.provider === "claude") {
-    const reply = await management.apiCall({ authIndex, url: "https://api.anthropic.com/api/oauth/usage", header: { Authorization: "Bearer $TOKEN$", "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" } });
-    return parseClaude(bodyOf(reply, "Claude"), now);
+    const reply = await management.apiCall({ authIndex, url: CLAUDE_USAGE.url, header: { ...CLAUDE_USAGE.header } });
+    return parseClaude(bodyOf(reply, CLAUDE_USAGE.service), now);
   }
   if (account.provider === "antigravity") {
     let project = details.projectId;
     if (!project) {
-      const reply = await management.apiCall({ authIndex, method: "POST", url: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", header: ANTIGRAVITY_HEADERS, data: JSON.stringify({ metadata: { ideType: "ANTIGRAVITY", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" } }) });
-      const ref = bodyOf(reply, "Gemini")?.cloudaicompanionProject;
+      const reply = await management.apiCall({ authIndex, method: "POST", url: ANTIGRAVITY_USAGE.projectUrl, header: ANTIGRAVITY_HEADERS, data: JSON.stringify({ metadata: { ideType: "ANTIGRAVITY", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" } }) });
+      const ref = bodyOf(reply, ANTIGRAVITY_USAGE.service)?.cloudaicompanionProject;
       project = typeof ref === "string" ? ref : ref?.id;
     }
     const data = JSON.stringify(project ? { project } : {});
     try {
-      const summary = parseAntigravitySummary(bodyOf(await management.apiCall({ authIndex, method: "POST", url: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", header: ANTIGRAVITY_HEADERS, data }), "Gemini"), now);
+      const summary = parseAntigravitySummary(bodyOf(await management.apiCall({ authIndex, method: "POST", url: ANTIGRAVITY_USAGE.summaryUrl, header: ANTIGRAVITY_HEADERS, data }), ANTIGRAVITY_USAGE.service), now);
       if (summary.length) return summary;
     } catch {
       // The summary is not offered to every account; the model list is.
     }
-    return parseAntigravityModels(bodyOf(await management.apiCall({ authIndex, method: "POST", url: "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels", header: ANTIGRAVITY_HEADERS, data }), "Gemini"), wantedModels, now);
+    return parseAntigravityModels(bodyOf(await management.apiCall({ authIndex, method: "POST", url: ANTIGRAVITY_USAGE.modelsUrl, header: ANTIGRAVITY_HEADERS, data }), ANTIGRAVITY_USAGE.service), wantedModels, now);
   }
   return null;
 }
@@ -354,7 +361,9 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
         stateMessage: credential?.status_message ? String(credential.status_message) : null,
         windows: [],
         resets: null,
-        supported: account.provider !== "kimi",
+        // A provider described with no usage endpoint (Kimi) is not asked; a
+        // provider providers.js does not know is asked and reports nothing.
+        supported: PROVIDERS[account.provider]?.usage !== null,
         error: null
       };
       if (!entry.supported || account.disabled) return entry;
@@ -428,15 +437,11 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
     if (!credential) throw new Error("The backend has not loaded this account yet.");
     const authIndex = String(credential.auth_index);
     const details = detailsFor(file) || {};
-    const urls = {
-      codex: "https://chatgpt.com/backend-api/wham/usage",
-      claude: "https://api.anthropic.com/api/oauth/usage"
-    };
-    const url = urls[account.provider];
+    // Only a provider with a single usage address has a raw view.
+    const usage = PROVIDERS[account.provider]?.usage;
+    const url = usage?.url;
     if (!url) throw new Error(`No raw usage view for ${account.label}.`);
-    const header = account.provider === "codex"
-      ? { Authorization: "Bearer $TOKEN$", Accept: "application/json", "User-Agent": "codex-cli", ...(details.accountId ? { "ChatGPT-Account-Id": details.accountId } : {}) }
-      : { Authorization: "Bearer $TOKEN$", "anthropic-beta": "oauth-2025-04-20", Accept: "application/json" };
+    const header = account.provider === "codex" ? codexHeader(details) : { ...usage.header };
     const reply = await management.apiCall({ authIndex, url, header });
     let body;
     try {
@@ -460,7 +465,7 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
   // The resets on offer, with what each one restores.
   async function listResets({ accounts, file }) {
     const { authIndex, details } = await codexAccount(accounts, file);
-    const json = bodyOf(await management.apiCall({ authIndex, url: `${CHATGPT}/wham/rate-limit-reset-credits`, header: codexHeader(details) }), "ChatGPT");
+    const json = bodyOf(await management.apiCall({ authIndex, url: `${CHATGPT}/wham/rate-limit-reset-credits`, header: codexHeader(details) }), CODEX_USAGE.service);
     const credits = (Array.isArray(json?.credits) ? json.credits : [])
       .filter((item) => item && String(item.status) === "available" && item.id)
       .map((item) => ({ id: String(item.id), title: item.title ? String(item.title) : "Limit reset", description: item.description ? String(item.description) : null, expiresAt: item.expires_at ? String(item.expires_at) : null }));
@@ -473,7 +478,7 @@ function createLimits({ management, detailsFor, wantedModels = null, cacheMs = 6
     if (!requestId) throw new Error("A request ID is required to use a reset.");
     const { authIndex, details } = await codexAccount(accounts, file);
     const body = { redeem_request_id: String(requestId), ...(creditId ? { credit_id: String(creditId) } : {}) };
-    const json = bodyOf(await management.apiCall({ authIndex, method: "POST", url: `${CHATGPT}/wham/rate-limit-reset-credits/consume`, header: codexHeader(details, { "Content-Type": "application/json" }), data: JSON.stringify(body) }), "ChatGPT");
+    const json = bodyOf(await management.apiCall({ authIndex, method: "POST", url: `${CHATGPT}/wham/rate-limit-reset-credits/consume`, header: codexHeader(details, { "Content-Type": "application/json" }), data: JSON.stringify(body) }), CODEX_USAGE.service);
     forget();
     const code = String(json?.code || "unknown");
     const windowsReset = numberValue(json?.windows_reset) || 0;

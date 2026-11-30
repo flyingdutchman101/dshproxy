@@ -5,14 +5,12 @@
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
+const providers = require("./providers");
 
-const PROVIDERS = {
-  codex: { label: "ChatGPT (Codex)", flag: "-codex-login" },
-  claude: { label: "Claude", flag: "-claude-login" },
-  antigravity: { label: "Gemini (Antigravity)", flag: "-antigravity-login" },
-  kimi: { label: "Kimi", flag: "-kimi-login" }
-};
-const ALIASES = { gemini: "antigravity", chatgpt: "codex", gpt: "codex" };
+// The label and the CLI sign-in flag of each provider, in the CLI's order; the
+// CLI's help and the apps read this export.
+const PROVIDERS = Object.fromEntries(providers.entries().map(([key, entry]) => [key, { label: entry.label, flag: entry.loginFlag }]));
+const ALIASES = Object.fromEntries(providers.entries().flatMap(([key, entry]) => entry.aliases.map((alias) => [alias, key])));
 
 function providerKey(name) {
   const key = String(name || "").toLowerCase();

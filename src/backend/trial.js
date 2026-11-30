@@ -7,17 +7,18 @@ const net = require("net");
 const path = require("path");
 const { render } = require("./config");
 const { createSupervisor } = require("./supervisor");
+const providers = require("../providers");
+
+// The account types are probed in this order, which the trial's report keeps.
+const ORDER = ["claude", "codex", "antigravity", "kimi"];
 
 // One cheap model per account type, asked for a one-word answer.
-const PROBES = {
-  claude: { model: "claude-haiku-5-5", path: "/v1/messages", headers: { "anthropic-version": "2023-06-01", "x-api-key": "trial" }, body: (model) => ({ model, max_tokens: 16, messages: [{ role: "user", content: "Reply with one word: ok" }] }) },
-  codex: { model: "gpt-6-luna", path: "/v1/responses", headers: { authorization: "Bearer trial" }, body: (model) => ({ model, max_output_tokens: 16, input: [{ role: "user", content: "Reply with one word: ok" }] }) },
-  antigravity: { model: "gemini-4-hydrogen-xhigh", path: "/v1/chat/completions", headers: { authorization: "Bearer trial" }, body: (model) => ({ model, max_tokens: 16, messages: [{ role: "user", content: "Reply with one word: ok" }] }) },
-  kimi: { model: "kimi-k3", path: "/v1/chat/completions", headers: { authorization: "Bearer trial" }, body: (model) => ({ model, max_tokens: 16, messages: [{ role: "user", content: "Reply with one word: ok" }] }) }
-};
+const PROBES = Object.fromEntries(ORDER.map((key) => [key, providers.PROVIDERS[key].trialProbe]));
 
-// Who the backend names as the owner of each account type's models.
-const OWNERS = { claude: "anthropic", codex: "openai", antigravity: "antigravity", kimi: "moonshot" };
+// Who the backend names as the owner of each account type's models: one name
+// each, so a Kimi model owned by "kimi" is not taken as Kimi's here (models.js
+// accepts it).
+const OWNERS = Object.fromEntries(ORDER.map((key) => [key, providers.PROVIDERS[key].owner]));
 
 // Statuses that say the account is out of quota or busy rather than that the
 // new version is broken.

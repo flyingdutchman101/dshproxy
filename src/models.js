@@ -10,16 +10,20 @@
 // the user picks them.
 
 const { SUBSCRIPTION_MODELS } = require("./catalog");
+const providers = require("./providers");
 
 const CATALOG_URLS = [
   "https://models.router-for.me/models.json",
   "https://raw.githubusercontent.com/router-for-me/models/refs/heads/main/models.json"
 ];
 
-// Catalog sections and backend owners, by account type.
-const SECTION_ACCOUNT = { claude: "claude", antigravity: "antigravity", kimi: "kimi" };
-const OWNER_ACCOUNT = { anthropic: "claude", openai: "codex", antigravity: "antigravity", moonshot: "kimi", kimi: "kimi" };
-const ROUTE = { claude: "claude", codex: "openai", antigravity: "compat", kimi: "compat" };
+// Catalog sections and backend owners, by account type, from providers.js.
+// Every owner name a provider has counts here (Kimi's models may be owned by
+// "moonshot" or "kimi").
+const SECTION_ACCOUNT = Object.fromEntries(providers.entries().filter(([, entry]) => entry.catalogSection).map(([key, entry]) => [entry.catalogSection, key]));
+const SECTION_PREFIX = providers.entries().filter(([, entry]) => entry.catalogPrefix).map(([key, entry]) => [entry.catalogPrefix, key]);
+const OWNER_ACCOUNT = Object.fromEntries(providers.entries().flatMap(([key, entry]) => [entry.owner, ...entry.otherOwners].map((owner) => [owner, key])));
+const ROUTE = Object.fromEntries(providers.entries().map(([key, entry]) => [key, entry.harnessRoute]));
 
 // The route a model is declared on in DeepSeek Harness is chosen by its
 // protocol: Claude through Google still goes through the compat route.
@@ -28,7 +32,8 @@ function routeFor(account) {
 }
 
 function accountForSection(section) {
-  if (section.startsWith("codex")) return "codex";
+  // ChatGPT lists one section per plan ("codex-pro", "codex-team", ...).
+  for (const [prefix, account] of SECTION_PREFIX) if (section.startsWith(prefix)) return account;
   return SECTION_ACCOUNT[section] || null;
 }
 
