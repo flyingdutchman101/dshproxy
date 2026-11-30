@@ -24,15 +24,15 @@ That each structural test is a good definition of its release. That is decided w
 
 | # | Release | Roadmap | Structural test | Folder | State |
 |---|---|---|---|---|---|
-| R1 | One atomic write layer | P1-5 | `structure-persistence` | `0026-persistence` | in progress: S1, S2, S3, S5 accepted; S4 running |
-| R2 | Shared picker primitives | P1-6 | `structure-pickers` | | open |
+| R1 | One atomic write layer | P1-5 | `structure-persistence` | `0026-persistence` | gate passed, reviews done, in CI |
+| R2 | Shared picker primitives | P1-6 | `structure-pickers` | `0028-picker-primitives` (branch `r2-pickers`) | scouted, spec written, gate armed, S0 (pins) running |
 | R3 | Catalog and display metadata as Node JSON contracts | P1-7 | `structure-contracts` | | open |
 | R4 | Core Node modules split; provider and platform registries | P2-8 | `structure-modules` | | open |
 | R5 | Harness plugin: scope, error codes, formatting | P2-9 | `structure-plugin` | | open |
 | R6 | Desktop apps split; native leaks | P2-10 | `structure-desktop` | | open |
 | R7 | Packaging manifest, Swift test target, icon, docs prune | P3-11, P3-12 | `structure-packaging` | | open |
 
-Next step: finish R1 (collect S4, integrate, gate, review, PR, merge), then scout R2.
+Next step: merge R1 when CI is green; R2: collect S0, then S1, S2, S3 one after another; scout R3 meanwhile.
 
 ## Rulings
 
