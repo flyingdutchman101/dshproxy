@@ -1,0 +1,63 @@
+// What "the core modules are split, with one place for platform paths and one
+// for provider facts" means as rules about the source tree
+// (docs/work/0030-core-modules/spec.md).
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const path = require("path");
+
+const ROOT = path.join(__dirname, "..");
+const SRC = path.join(ROOT, "src");
+function sources(dir = SRC) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return sources(full);
+    return /\.(c|m)?js$/.test(entry.name) ? [full] : [];
+  });
+}
+const name = (file) => path.relative(ROOT, file).split(path.sep).join("/");
+const code = (text) => text.replace(/\r/g, "").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((line) => line.replace(/^\s*\/\/.*$/, "").replace(/\s\/\/ .*$/, ""));
+const read = (relative) => code(fs.readFileSync(path.join(ROOT, relative), "utf8"));
+
+test("only src/platform.js knows where Windows keeps PowerShell and System32", () => {
+  const found = [];
+  for (const file of sources()) {
+    if (name(file) === "src/platform.js") continue;
+    code(fs.readFileSync(file, "utf8")).forEach((line, index) => {
+      if (/powershell\.exe|['"`]System32['"`]/i.test(line)) found.push(`${name(file)}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});
+
+test("the account-level 429 breaker belongs to failover, not to the gateway server", () => {
+  const server = read("src/gateway/server.js");
+  assert.deepEqual(server.map((line, index) => (/accountCooling|ACCOUNT_STRIKE|ACCOUNT_COOLDOWN|noteAccountStrike/.test(line) ? index + 1 : 0)).filter(Boolean), []);
+});
+
+test("daemon.js keeps no model caches and no drain logic of its own", () => {
+  const daemon = read("src/daemon.js");
+  const owned = daemon.map((line, index) => (/\b(imageCache|accountCache)\b|function\s+(countRequests|stopWhenIdle|stopNow)\b/.test(line) ? index + 1 : 0)).filter(Boolean);
+  assert.deepEqual(owned, []);
+  assert.ok(daemon.length <= 500, `src/daemon.js has ${daemon.length} lines`);
+});
+
+test("cli.js keeps no control client and no status rendering of its own", () => {
+  const cli = read("src/cli.js");
+  const owned = cli.map((line, index) => (/function\s+(askGateway|askToStop|controlToken|statusJson|printAccounts)\b/.test(line) ? index + 1 : 0)).filter(Boolean);
+  assert.deepEqual(owned, []);
+  assert.ok(cli.length <= 560, `src/cli.js has ${cli.length} lines`);
+});
+
+test("the subscription providers are described in one place", () => {
+  // Their keys and labels live in src/providers.js; the modules that need them
+  // read them from there instead of keeping their own tables.
+  const tables = [];
+  for (const relative of ["src/accounts.js", "src/login.js", "src/backend/trial.js"]) {
+    read(relative).forEach((line, index) => {
+      if (/^\s*(codex|claude|antigravity|kimi)\s*:\s*\{/.test(line)) tables.push(`${relative}:${index + 1}`);
+    });
+  }
+  assert.ok(fs.existsSync(path.join(SRC, "providers.js")), "src/providers.js exists");
+  assert.deepEqual(tables, []);
+});
