@@ -665,12 +665,7 @@ namespace DSHProxy
             resizePreview.BringToFront();
             // If ResizeEnd never arrives (a sizing loop that ends oddly, a
             // programmatic resize), the snapshot must still go away.
-            if (!resizeWatchdog.Enabled)
-            {
-                resizeWatchdog.Tick += (s, e) => { resizeWatchdog.Stop(); EndResizePreview(); };
-                resizeWatchdog.Start();
-            }
-            else resizeWatchdog.Stop();
+            resizeWatchdog.Stop();
             resizeWatchdog.Start();
         }
 

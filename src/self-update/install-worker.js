@@ -69,7 +69,8 @@ async function runInstall(plan, host) {
     // Activation moved the app and dependencies out; discard the disposable clone
     // only after verification. Failed stages and rollback backups remain available.
     if (path.dirname(stage) === path.dirname(plan.root) && path.basename(stage).startsWith('.dshproxy-stage-') &&
-        await fs.realpath(stage) === stage) await fs.rm(stage, {recursive:true,force:false}).catch(() => {});
+        !(await fs.lstat(stage)).isSymbolicLink() &&
+        await fs.realpath(stage) === path.join(await fs.realpath(path.dirname(plan.root)), path.basename(stage))) await fs.rm(stage, {recursive:true,force:false}).catch(() => {});
     return await record('succeeded', `DSHProxy updated to ${plan.sha.slice(0, 12)} and verified.`);
   } catch {
     if (!locked) return {status:'unavailable', message:'Another update is in progress or the update lock is unavailable.'};

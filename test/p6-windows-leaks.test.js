@@ -67,8 +67,12 @@ const folder = (t, name) => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return root;
 };
-// Whether a process of that id is running, asked of Windows' own task list.
-const running = pid => new RegExp(`\\b${pid}\\b`).test(require('child_process').spawnSync('tasklist.exe', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8', windowsHide: true }).stdout || '');
+// Whether a process of that id is running, asked directly of the OS kernel
+// (avoids transient tasklist.exe failures under heavy parallel test load).
+const running = pid => {
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error.code === 'EPERM'; }
+};
 // Ends a process this test started, with everything it started.
 const end = pid => require('child_process').spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
 

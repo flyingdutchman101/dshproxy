@@ -300,6 +300,27 @@ namespace DSHProxy
             return string.IsNullOrEmpty(home) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dshproxy") : home;
         }
 
+        // Initial gateway origin from settings.json, so startup probes use a
+        // configured custom port before the first `status --json` completes.
+        public static string ConfiguredOrigin()
+        {
+            const string fallback = "http://127.0.0.1:8417";
+            try
+            {
+                var file = Path.Combine(Home(), "settings.json");
+                if (!File.Exists(file)) return fallback;
+                var text = File.ReadAllText(file, Encoding.UTF8).TrimStart('\uFEFF');
+                var parsed = Json.Serializer.DeserializeObject(text) as Dictionary<string, object>;
+                if (parsed == null) return fallback;
+                var host = Json.Str(Json.Get(parsed, "host")).Trim();
+                if (host != "127.0.0.1" && host != "::1" && host != "localhost") host = "127.0.0.1";
+                var port = (int)Math.Round(Json.Num(parsed, "port", 8417));
+                if (port < 1024 || port > 65535) port = 8417;
+                return "http://" + (host.IndexOf(':') >= 0 ? "[" + host + "]" : host) + ":" + port.ToString(CultureInfo.InvariantCulture);
+            }
+            catch (Exception) { return fallback; }
+        }
+
         private static string Token()
         {
             var file = Path.Combine(Home(), "control.token");
@@ -426,7 +447,8 @@ namespace DSHProxy
                 // leaves the process itself to be ended below.
                 try
                 {
-                    using (var kill = Process.Start(new ProcessStartInfo("taskkill.exe", "/PID " + process.Id.ToString(CultureInfo.InvariantCulture) + " /T /F") { CreateNoWindow = true, UseShellExecute = false })) kill.WaitForExit(10000);
+                    var taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+                    using (var kill = Process.Start(new ProcessStartInfo(taskkill, "/PID " + process.Id.ToString(CultureInfo.InvariantCulture) + " /T /F") { CreateNoWindow = true, UseShellExecute = false })) kill.WaitForExit(10000);
                 }
                 catch (System.ComponentModel.Win32Exception) { }
                 if (!process.HasExited) process.Kill();

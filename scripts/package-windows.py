@@ -71,7 +71,11 @@ def refused(name):
 
 def index():
     """Git's index as {path: mode}; refuses unmerged entries."""
-    rows = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--stage', '-z']).decode().split('\0')
+    try:
+        rows = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--stage', '-z'], stderr=subprocess.PIPE).decode().split('\0')
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode('utf-8', 'replace').strip()
+        raise ValueError(f'Not a Git checkout (git ls-files failed: {detail or error.returncode}). Package from a Git checkout.')
     modes = {}
     for row in filter(None, rows):
         meta, name = row.split('\t', 1)
@@ -80,6 +84,21 @@ def index():
             raise ValueError(f'Unmerged or unsupported index entry: {name}')
         modes[name] = mode
     return modes
+
+
+def check_untracked_refused():
+    """Stops a build when an untracked secret/test file sits under a shipped folder."""
+    try:
+        rows = subprocess.check_output(
+            ['git', '-C', str(ROOT), 'ls-files', '--others', '-z', '--', 'bin', 'src', 'integrations/dsh-video', 'app'],
+            stderr=subprocess.PIPE,
+        ).decode().split('\0')
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.decode('utf-8', 'replace').strip()
+        raise ValueError(f'git ls-files --others failed: {detail or error.returncode}')
+    bad = sorted(n for n in filter(None, rows) if refused(n))
+    if bad:
+        raise ValueError(f'Refusing untracked files that must not sit in shipped folders (test, fixture, secret, evidence, script, hidden): {bad}')
 
 
 def kit(macos=False, modes=None):
@@ -154,7 +173,15 @@ def update_list():
 
 def regular(path):
     # Reject symlinked parents (also junctions on Windows), not just leaf links.
-    if path.absolute() != path.resolve(strict=True) or not stat.S_ISREG(path.lstat().st_mode):
+    try:
+        resolved = path.resolve(strict=True)
+    except FileNotFoundError:
+        try:
+            label = path.relative_to(ROOT).as_posix()
+        except ValueError:
+            label = str(path)
+        raise ValueError(f'Missing file on disk: {label}')
+    if path.absolute() != resolved or not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError(f'Not a regular unlinked file: {path}')
     return path.read_bytes()
 
@@ -164,6 +191,7 @@ def build(ci_exe=None, ci_guardian=None):
         raise ValueError('Supply both CI executables or neither')
     sources = windows()
     compare('windows', sources)
+    check_untracked_refused()
     files = {name: regular(ROOT/source) for name, source in sources.items()}
     icon = files['app/icon/DSHProxy.ico']
     if hashlib.sha256(icon).hexdigest() != PUBLIC_ICON:

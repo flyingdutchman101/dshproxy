@@ -160,7 +160,8 @@ namespace DSHProxy
             // Stops the gateway and the backend it started.
             try
             {
-                using (var kill = Process.Start(new ProcessStartInfo("taskkill.exe", "/PID " + gateway.Id + " /T /F") { CreateNoWindow = true, UseShellExecute = false })) kill.WaitForExit(10000);
+                var taskkill = Path.Combine(Environment.SystemDirectory, "taskkill.exe");
+                using (var kill = Process.Start(new ProcessStartInfo(taskkill, "/PID " + gateway.Id + " /T /F") { CreateNoWindow = true, UseShellExecute = false })) kill.WaitForExit(10000);
             }
             catch (System.ComponentModel.Win32Exception error)
             {

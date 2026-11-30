@@ -29,7 +29,7 @@ namespace DSHProxy
         private bool balloonShown;
         private bool running;
         private bool shownOnce;
-        private string lastOrigin = "http://127.0.0.1:8417";
+        private string lastOrigin = GatewayControl.ConfiguredOrigin();
         private ArrayList loginProviders = new ArrayList();
         // Node's names, sentences and thresholds for the pages (`display` in
         // status --json, read through DisplayContract). Empty until the first
@@ -147,6 +147,7 @@ namespace DSHProxy
             // Also raised when the window has been dragged to another screen.
             ResizeEnd += (s, e) => FitMinimumSize();
             Resize += (s, e) => { if (resizePreview != null) { resizeWatchdog.Stop(); resizeWatchdog.Start(); } };
+            resizeWatchdog.Tick += (s, e) => { resizeWatchdog.Stop(); EndResizePreview(); };
 
             startButton.Click += (s, e) => StartGateway();
             stopButton.Click += (s, e) => StopRequested();

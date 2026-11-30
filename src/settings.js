@@ -151,7 +151,7 @@ function load(home = homeDir()) {
   }
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (error) {
     throw new Error(`${file} is not valid JSON (${error.message}). Fix it, or move it away to start from the defaults.`);
   }

@@ -6,13 +6,30 @@ const { promisify } = require('node:util');
 const exec = promisify(execFile);
 const MANUAL = 'Update manually from the official repository after closing DSHProxy; keep your existing data folder.';
 const git = async (root, args) => (await exec('git', ['-C', root, ...args], { timeout: 30000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })).stdout.trim();
+async function canonicalNoSymlink(target, platform) {
+  const resolved = path.resolve(target);
+  if (platform !== 'win32' || process.platform !== 'win32') {
+    if (await fs.realpath(resolved) !== resolved) throw new Error('Symlinked install folders are unsupported.');
+    return resolved;
+  }
+  // On Windows fs.realpath expands 8.3 short names and canonicalises drive/folder
+  // casing, so walk each path segment with lstat to refuse symlinks and NTFS
+  // junctions without rejecting valid short paths or casing differences.
+  const parsed = path.parse(resolved);
+  const parts = resolved.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean);
+  let current = parsed.root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    if ((await fs.lstat(current)).isSymbolicLink()) throw new Error('Symlinked install folders are unsupported.');
+  }
+  return fs.realpath(resolved);
+}
 async function preflight({ root, sha, platform = process.platform }) {
   if (!/^[a-f0-9]{40}$/.test(sha || '')) throw new Error('An exact 40-character commit SHA is required.');
   if (!['darwin', 'win32'].includes(platform)) throw new Error('Only Mac and Windows desktop installations are supported.');
-  root = path.resolve(root);
-  if (await fs.realpath(root) !== root) throw new Error('Symlinked install folders are unsupported.');
+  root = await canonicalNoSymlink(root, platform);
   if (!(await fs.lstat(path.join(root, '.git'))).isDirectory()) throw new Error('Linked worktrees are unsupported.');
-  if (path.resolve(await git(root, ['rev-parse', '--show-toplevel'])) !== root) throw new Error('The install must be the Git root.');
+  if (await canonicalNoSymlink(await git(root, ['rev-parse', '--show-toplevel']), platform) !== root) throw new Error('The install must be the Git root.');
   if (await git(root, ['status', '--porcelain', '--untracked-files=all'])) throw new Error('Local modifications or untracked files must be saved before updating.');
   if (await git(root, ['submodule', 'status'])) throw new Error('Submodule layouts are unsupported.');
   for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply']) {
