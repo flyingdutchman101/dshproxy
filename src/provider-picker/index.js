@@ -38,12 +38,9 @@ function create({ home, exposed = () => true, context = {} }) {
         try { fs.unlinkSync(file); } catch { /* Another cleanup may have won. */ }
       }
     }
-    live.sort((a, b) => a.expires - b.expires);
-    while (live.length >= MAX_RECORDS) {
-      const file = live.shift().file;
-      fs.unlinkSync(file);
-      try { fs.unlinkSync(file + '.claimed'); } catch { /* Already absent. */ }
-    }
+    // A live record is never removed to make room: an open quote must still answer its "yes", and the record
+    // of a used request is what keeps it from being claimed again. A full folder refuses new quotes instead.
+    return live.length;
   }
   cleanup();
   if (!cleanupTimers.has(folder)) {
@@ -98,7 +95,10 @@ function create({ home, exposed = () => true, context = {} }) {
         if (request.kind !== 'prompt' || request.unfit) return write('Type search TEXT or boards yourself; automation and attachments are not supported.');
         const query = request.prompt.startsWith('search ') ? request.prompt.slice(7) : undefined;
         const operation = request.prompt === 'boards' ? 'boards' : 'search';
-        if (operation === 'search' && (!query?.trim() || query.length > 1024 || classify.promptProblem(query))) return write('Use search TEXT or boards.');
+        // The rule of `research search --query` (src/research/command.js), so that a query the request would
+        // refuse in the child is refused here, before a quote can be spent on it; promptProblem stays as well.
+        if (operation === 'search' && (!query?.trim() || query.length > 1024 || query.startsWith('--') || /[\x00-\x1f\x7f]/.test(query) || classify.promptProblem(query))) return write('Use search TEXT or boards.');
+        if (cleanup() >= MAX_RECORDS) return write('Too many open Foreplay requests. Wait for one to expire, then ask again. No request sent.');
         const args = operation === 'boards' ? ['boards'] : ['search', '--query', query];
         const id = newId(n => crypto.randomBytes(n));
         const answer = `Foreplay request: ${JSON.stringify(args)}\nSearch costs up to 10 credits; boards costs 1 credit per successful nonempty call. The exact search query is sent to Foreplay. One request, up to 10 results, no pagination or retries. Reply yes to confirm or no to decline within 10 minutes.\nQuote ${id}`;

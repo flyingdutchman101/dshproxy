@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {pathToFileURL}=require('node:url');
 const {classify,normalise,promptProblem}=require('../video/picker/classify');
 const {newId}=require('../video/picker/store');
+const {environment,forkExchange,restrictToOwnerOnWindows}=require('../video/picker/paid-process');
 const list=Object.freeze(require('../voice/catalog').models.filter(m=>m.supported&&m.operation==='tts').map(m=>Object.freeze({id:m.id.replaceAll('_','-')+'/tts/elevenlabs',model:m.id,name:m.name,provider:'elevenlabs',operation:'tts'})));
 const known=id=>list.some(m=>m.id===id);
 function dir(home){const p=path.join(home,'voice-picker');fs.mkdirSync(p,{recursive:true,mode:0o700});if(fs.lstatSync(p).isSymbolicLink())throw Error();fs.chmodSync(p,0o700);return p;}
@@ -25,49 +26,13 @@ async function set(home,model,value) {
   });
 }
 function entries(home) { const ids = enabled(home); return list.filter(m=>ids.includes(m.id)); }
-function run(input, home, {signal} = {}) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(Error());
-    const env = {DSHPROXY_HOME: home};
-    for (const key of ['HOME','PATH','SYSTEMROOT','SystemRoot','TMPDIR','DSHPROXY_KEYCHAIN','LOCALAPPDATA','TEMP','TMP','USERPROFILE','ELEVENLABS_API_KEY']) {
-      if (process.env[key]) env[key] = process.env[key];
-    }
-    const child = require('node:child_process').fork(path.join(__dirname, 'voice-child.js'), [], {
-      env, execArgv: [], stdio: ['ignore', 'ignore', 'ignore', 'ipc']
-    });
-    let result, settled = false;
-    const finish = (error, bytes) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-      if (error) reject(Error()); else resolve(bytes);
-    };
-    const abort = () => {
-      child.kill('SIGKILL');
-      finish(true);
-    };
-    const timer = setTimeout(abort, 150000);
-    let submitted = false;
-    child.on('message', message => {
-      if (settled) return;
-      if (signal?.aborted) return abort();
-      if (message?.ready === true && !submitted) {
-        submitted = true;
-        try { child.send(input, error => { if (error) abort(); }); }
-        catch { abort(); }
-      } else if (submitted) result = message;
-    });
-    child.on('error', abort);
-    child.on('exit', code => {
-      if (settled) return;
-      if (signal?.aborted || code !== 0 || typeof result?.audio !== 'string') return finish(true);
-      finish(false, Buffer.from(result.audio, 'base64'));
-    });
-    signal?.addEventListener('abort', abort, {once: true});
-    // Cancellation can happen while the child is starting, before listener installation.
-    if (signal?.aborted) return abort();
-  });
+// The child is forked, sent the request once it is ready, given 150 s and killed with SIGKILL on timeout or cancel.
+// Only an exit 0 with audio counts; every other ending is a failure, whatever was sent.
+async function run(input, home, {signal} = {}) {
+  const env = {DSHPROXY_HOME: home, ...environment(process.env, ['HOME','PATH','SYSTEMROOT','SystemRoot','TMPDIR','DSHPROXY_KEYCHAIN','LOCALAPPDATA','TEMP','TMP','USERPROFILE','ELEVENLABS_API_KEY'], v => !!v)};
+  const end = await forkExchange({file: path.join(__dirname, 'voice-child.js'), env, input, timeoutMs: 150000, signal, killSignal: 'SIGKILL'});
+  if (end.how !== 'exit' || end.code !== 0 || typeof end.answer?.audio !== 'string') throw Error();
+  return Buffer.from(end.answer.audio, 'base64');
 }
 function prune(folder,time){
  let count=0;
@@ -102,17 +67,8 @@ function create({home,exposed=()=>true,generate=run,now=Date.now}){return {async
  const output=path.join(folder,crypto.randomUUID()+'.mp3');const fd=fs.openSync(output,'wx',0o600);
  try{
     // Windows ignores POSIX create modes. Protect the empty file before spending.
-    if(process.platform==='win32') {
-      const {execFileSync}=require('node:child_process');
-      const system=path.join(process.env.SystemRoot,'System32');
-      const script=["$ErrorActionPreference='Stop'", "$p=$env:DSHPROXY_RESERVED_OUTPUT",
-        "$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-        "$acl=[System.IO.File]::GetAccessControl($p)",
-        "$acl.SetSecurityDescriptorSddlForm('D:P(A;;FA;;;'+$sid+')',[System.Security.AccessControl.AccessControlSections]::Access)",
-        "[System.IO.File]::SetAccessControl($p,$acl)"].join(';');
-      execFileSync(path.join(system,'WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command',script],
-        {env:{SystemRoot:process.env.SystemRoot,DSHPROXY_RESERVED_OUTPUT:output},windowsHide:true,timeout:15000});
-    }
+    // Synchronous: nothing is awaited between the claim and the spend.
+    if(process.platform==='win32')restrictToOwnerOnWindows(output);
     // Whether the entry may run was decided before the spend. Only a cancelled request leaves no audio behind:
     // audio that was paid for is not thrown away because the entry was switched off or exposed meanwhile.
     const bytes=await generate(input,home,{signal:options.signal});if(options.signal?.aborted)throw Error();if(!Buffer.isBuffer(bytes)||!bytes.length||bytes.length>50*1024*1024)throw Error();fs.writeFileSync(fd,bytes);}catch(error){fs.closeSync(fd);fs.unlinkSync(output);throw error;}fs.closeSync(fd);
