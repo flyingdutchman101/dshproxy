@@ -45,7 +45,7 @@ namespace DSHProxy
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Font = Theme.Ui(9.5f);
             Padding = new Padding(14);
-            var appIcon = AppIcon.Load(SystemInformation.SmallIconSize);
+            var appIcon = Owned.By(this, AppIcon.Load(SystemInformation.SmallIconSize));
             if (appIcon != null) Icon = appIcon;
 
             var layout = Glass.Make(new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 3, Padding = new Padding(20, 20, 20, 16) }, 22, true);
@@ -335,7 +335,7 @@ namespace DSHProxy
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Font = Theme.Ui(9.5f);
             Padding = new Padding(14);
-            var appIcon = AppIcon.Load(SystemInformation.SmallIconSize);
+            var appIcon = Owned.By(this, AppIcon.Load(SystemInformation.SmallIconSize));
             if (appIcon != null) Icon = appIcon;
 
             var layout = Glass.Make(new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, RowCount = 5, Padding = new Padding(20, 20, 20, 16) }, 22, true);

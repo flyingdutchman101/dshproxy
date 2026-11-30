@@ -70,21 +70,30 @@ const folder = (t, name) => {
 // Whether a process of that id is running; process.kill with signal 0 only asks.
 const running = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
-// D2. The stand-in command starts a process of its own and then hangs.
+// D2. The stand-in command starts a process of its own and then hangs. It starts
+// it detached, as src/self-update/desktop-host.js does: Node puts a child started
+// otherwise into a job object that ends it together with Node, so killing Node
+// alone would already end it and the test could not tell the two kills apart.
 test('a CLI command that times out is ended together with the processes it started', async t => {
   if (!windows) return;
   const root = folder(t, 'dsh-cli-tree-');
   const pidFile = path.join(root, 'grandchild.pid');
   let pid = 0;
-  t.after(() => { if (pid && running(pid)) process.kill(pid); });
+  // Whatever happened: the pid is read here too, in case an assert came first.
+  t.after(() => {
+    if (!pid && fs.existsSync(pidFile)) pid = Number(fs.readFileSync(pidFile, 'utf8')) || 0;
+    if (pid && running(pid)) process.kill(pid);
+  });
   fs.mkdirSync(path.join(root, 'bin'));
   fs.writeFileSync(path.join(root, 'bin', 'dshproxy.js'), `
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: os.tmpdir(), stdio: 'ignore', windowsHide: true });
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: os.tmpdir(), detached: true, stdio: 'ignore', windowsHide: true });
+child.on('error', () => {});
 fs.writeFileSync(path.join(__dirname, '..', 'grandchild.pid'), String(child.pid));
+child.unref();
 setInterval(() => {}, 1000);
 `);
   const r = await powershell(`
@@ -111,12 +120,20 @@ test('the provider picker releases the switch rows it rebuilds, and keeps them w
   if (!windows) return;
   const root = folder(t, 'dsh-picker-');
   const mode = path.join(root, 'mode');
+  const calls = path.join(root, 'calls.txt');
   fs.mkdirSync(path.join(root, 'bin'));
   fs.writeFileSync(mode, 'ok');
   fs.writeFileSync(path.join(root, 'bin', 'dshproxy.js'), `
 const fs = require('fs');
 const path = require('path');
-if (fs.readFileSync(path.join(__dirname, '..', 'mode'), 'utf8').trim() === 'fail') throw new Error('synthetic failure');
+const mode = fs.readFileSync(path.join(__dirname, '..', 'mode'), 'utf8').trim();
+if (mode === 'fail') throw new Error('synthetic failure');
+// A switch's own command (… on / … off) is recorded, and fails in 'toggle-fail'.
+const args = process.argv.slice(2);
+if (['on', 'off'].includes(args[args.length - 1])) {
+  fs.appendFileSync(path.join(__dirname, '..', 'calls.txt'), args.join(' ') + '\\n');
+  if (mode === 'toggle-fail') throw new Error('synthetic switch failure');
+}
 process.stdout.write(JSON.stringify([1, 2, 3, 4, 5].map(n => ({ id: 'voice-' + n, name: 'Voice ' + n, enabled: n % 2 === 0 }))));
 `);
   const r = await powershell(`
@@ -154,6 +171,20 @@ say ('GROWTH '+($after-$before))
 [IO.File]::WriteAllText(${lit(mode)},'fail')
 rebuild
 say ('FAILED '+$rows.Controls.Count+' '+$status.Text)
+# A switch whose own command fails: Voice 1 (off) is clicked, its 'on' exits 1.
+[IO.File]::WriteAllText(${lit(mode)},'toggle-fail')
+rebuild
+$voice1=@($rows.Controls | Where-Object { $_.Text -eq 'Voice 1' })[0]
+say ('BEFORE '+$voice1.Checked)
+$status.Text='pending'
+[void]$click.Invoke($voice1,[object[]]@([EventArgs]::Empty))
+$deadline=[DateTime]::UtcNow.AddSeconds(60)
+while($status.Text -eq 'pending' -or -not $panel.Enabled){
+ if([DateTime]::UtcNow -gt $deadline){ throw 'the switch command did not finish' }
+ pump 1
+}
+pump 5
+say ('SWITCH '+$voice1.Checked+' '+$rows.Controls.Count+' '+$status.Text)
 $shell.Dispose()
 `, root);
   assert.equal(r.status, 0, r.said);
@@ -163,20 +194,32 @@ $shell.Dispose()
   assert.ok(growth < 30, `USER objects grew by ${growth} over 30 rebuilds of 5 rows`);
   const failed = marked(r.text, 'FAILED')[0] || '';
   assert.match(failed, /^5 Could not load/, 'a failed command keeps the switches as they were: ' + failed);
+  assert.deepEqual(marked(r.text, 'BEFORE'), ['False'], r.said);
+  const switched = marked(r.text, 'SWITCH')[0] || '';
+  assert.match(switched, /^False 5 Could not load/, 'the clicked switch is set back when its command fails: ' + switched);
+  const sent = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').split(/\r?\n/).filter(Boolean) : [];
+  assert.deepEqual(sent, ['provider-picker voice voice-1 on'], 'setting the switch back sent no command of its own');
 });
 
 // D3. A gateway that answers the status check with something other than 200.
-// While such a response is not disposed it keeps its connection, so every check
-// opens a new one; the fixture counts the connections still open.
+// While such a response is not disposed it keeps its connection. Two things hide
+// that by default, and the test undoes both:
+// - .NET does not limit connections to a loopback address, so a held connection
+//   only adds one more. Here the address gets a limit of 2: once two answers hold
+//   theirs, a later check waits for a connection, times out and never arrives.
+// - A short answer arrives whole with its headers, and .NET then frees the
+//   connection by itself (Windows CI: a 32-byte answer passed on the old code).
+//   Here the answer is 1 MiB, so most of it is still unread when the check ends.
 test('the gateway check releases the connection of an answer that is not 200', async t => {
   if (!windows) return;
   const root = folder(t, 'dsh-answers-');
-  let open = 0, checks = 0;
+  const body = '{"error":"synthetic: not ready","padding":"' + 'x'.repeat(1024 * 1024) + '"}';
+  let open = 0, most = 0, checks = 0;
   const server = http.createServer((req, res) => {
-    if (req.url === '/open') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(String(open)); return; }
     checks++;
-    res.writeHead(503, { 'content-type': 'application/json' });
-    res.end('{"error":"synthetic: not ready"}');
+    most = Math.max(most, open);
+    res.writeHead(503, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) });
+    res.end(body);
   });
   server.keepAliveTimeout = 60000;
   server.on('connection', socket => { open++; socket.on('close', () => { open--; }); });
@@ -184,17 +227,17 @@ test('the gateway check releases the connection of an answer that is not 200', a
   const port = await new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
   const origin = `http://127.0.0.1:${port}`;
   const r = await powershell(`
+[Net.ServicePointManager]::DefaultConnectionLimit=2
+[Net.ServicePointManager]::FindServicePoint([Uri]${lit(origin + '/dshproxy/status')}).ConnectionLimit=2
 $answers=(T 'MainForm').GetMethod('GatewayAnswers',$bind,$null,[Type[]]@([string]),$null)
 $said=@()
 for($n=0;$n -lt 20;$n++){ $said+=[string]$answers.Invoke($null,[object[]]@(${lit(origin)})) }
 say ('ANSWERS '+($said -join ','))
-say ('OPEN '+(New-Object Net.WebClient).DownloadString(${lit(origin + '/open')}))
 `, root);
   assert.equal(r.status, 0, r.said);
   assert.deepEqual(marked(r.text, 'ANSWERS'), [Array(20).fill('False').join(',')]);
-  assert.equal(checks, 20, 'every check reached the gateway');
-  const still = Number(marked(r.text, 'OPEN')[0]);
-  assert.ok(still <= 3, `${still} connections were still open after 20 checks`);
+  assert.equal(checks, 20, `only ${checks} of 20 checks reached the gateway: the others waited for a connection an earlier answer still held`);
+  assert.ok(most <= 3, `${most} connections were open at once during 20 checks`);
 });
 
 // D4. Each dialog is opened, what it shows is collected while it is open (fonts,
@@ -236,7 +279,9 @@ $timer.Add_Tick({
  if($null -eq $d){ return }
  $timer.Stop()
  $script:seen=capture $d
- $d.Close()
+ # RestartWaitDialog takes a close as Cancel and stays until its wait has ended.
+ $finish=$d.GetType().GetMethod('Finish',[Type]::EmptyTypes)
+ if($null -ne $finish){ [void]$finish.Invoke($d,$null) } else { $d.Close() }
 })
 function probe($name,[scriptblock]$open){
  $script:seen=$null
@@ -266,6 +311,14 @@ $plan=[Activator]::CreateInstance($planType)
 $planType.GetField('Steps').GetValue($plan).Add([string[]]@('Synthetic step','Synthetic detail'))
 probe 'AntigravitySetup' { [void](T 'AntigravitySetup').GetMethod('Ask').Invoke($null,[object[]]@($null,$plan)) }
 $control=[Activator]::CreateInstance((T 'GatewayControl'),[object[]]@([Func[string]]{ 'http://127.0.0.1:9' }))
+probe 'RestartWaitDialog' {
+ $d=[Activator]::CreateInstance((T 'RestartWaitDialog'),[object[]]@(1,[Action]{}))
+ try { [void]$d.ShowDialog() } finally { $d.Dispose() }
+}
+probe 'HarnessWaitDialog' {
+ $d=[Activator]::CreateInstance((T 'HarnessWaitDialog'),[object[]]@([Func[bool]]{ $true }))
+ try { [void]$d.ShowDialog() } finally { $d.Dispose() }
+}
 probe 'SignInDialog' {
  $d=[Activator]::CreateInstance((T 'SignInDialog'),[object[]]@($control,$null,$display))
  try { [void]$d.ShowDialog() } finally { $d.Dispose() }
@@ -289,7 +342,7 @@ $shell.Dispose()
 `, root);
   assert.equal(r.status, 0, r.said);
   const dialogs = marked(r.text, 'DIALOG').map(line => line.split('|'));
-  assert.deepEqual(dialogs.map(([name]) => name), ['Msg.Show', 'KeyDialog', 'RouteDialog', 'ResetDialog', 'SetupDialog', 'AntigravitySetup', 'SignInDialog']);
+  assert.deepEqual(dialogs.map(([name]) => name), ['Msg.Show', 'KeyDialog', 'RouteDialog', 'ResetDialog', 'SetupDialog', 'AntigravitySetup', 'RestartWaitDialog', 'HarnessWaitDialog', 'SignInDialog']);
   for (const [name, count, left] of dialogs) {
     assert.ok(Number(count) > 0, `${name}: nothing was collected`);
     assert.equal(left, '', `${name}: still alive after the dialog closed: ${left}`);

@@ -422,7 +422,13 @@ namespace DSHProxy
             try
             {
                 if (process.HasExited) return;
-                using (var kill = Process.Start(new ProcessStartInfo("taskkill.exe", "/PID " + process.Id.ToString(CultureInfo.InvariantCulture) + " /T /F") { CreateNoWindow = true, UseShellExecute = false })) kill.WaitForExit(10000);
+                // A taskkill that cannot be started (blocked or missing) still
+                // leaves the process itself to be ended below.
+                try
+                {
+                    using (var kill = Process.Start(new ProcessStartInfo("taskkill.exe", "/PID " + process.Id.ToString(CultureInfo.InvariantCulture) + " /T /F") { CreateNoWindow = true, UseShellExecute = false })) kill.WaitForExit(10000);
+                }
+                catch (System.ComponentModel.Win32Exception) { }
                 if (!process.HasExited) process.Kill();
                 process.WaitForExit(5000);
             }

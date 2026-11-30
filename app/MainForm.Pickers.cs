@@ -25,8 +25,11 @@ namespace DSHProxy
             var status = new GlassLabel { Width = 590, Height = 48, Text = "Load local availability settings. No paid requests are made." };
             var refresh = new PillButton { Text = "Refresh availability", AutoSize = true };
             panel.Controls.Add(rows); panel.Controls.Add(refresh); panel.Controls.Add(status);
-            Action<string[]> run = null;
-            run = args => {
+            Action<string[], CheckBox> run = null;
+            // Set while a switch is put back: the change it makes is not a click.
+            var resetting = false;
+            // `clicked`: the switch whose change sent the command, or null.
+            run = (args, clicked) => {
                 if (VideoSynthetic) { status.Text = "Sample mode: no command executed."; return; }
                 panel.Enabled = false;
                 var changed = args[args.Length - 1] == "on" || args[args.Length - 1] == "off";
@@ -61,19 +64,25 @@ namespace DSHProxy
                         // A failed command says nothing about the switches: they
                         // stay as they were. Otherwise the old rows are released.
                         if (!failed) Children.Release(rows);
+                        // The switch that was clicked shows the saved state again,
+                        // without sending the opposite command.
+                        if (failed && clicked != null && !clicked.IsDisposed) {
+                            resetting = true;
+                            try { clicked.Checked = !clicked.Checked; } finally { resetting = false; }
+                        }
                         foreach (var row in data) {
                             var id = (string)Json.Get(row, "id");
                             var toggle = new CheckBox { AutoSize = true, Text = (string)Json.Get(row, "name"), Checked = (bool)Json.Get(row, "enabled") };
-                            toggle.CheckedChanged += (s, e) => run(section == "voice" ? new[] { "provider-picker", "voice", id, toggle.Checked ? "on" : "off" } : new[] { "provider-picker", section, toggle.Checked ? "on" : "off" });
+                            toggle.CheckedChanged += (s, e) => { if (!resetting) run(section == "voice" ? new[] { "provider-picker", "voice", id, toggle.Checked ? "on" : "off" } : new[] { "provider-picker", section, toggle.Checked ? "on" : "off" }, toggle); };
                             rows.Controls.Add(toggle);
                         }
                         status.Text = message; panel.Enabled = true;
                     })); } catch (InvalidOperationException) { }
                 });
             };
-            refresh.Click += (s, e) => run(new[] { "provider-picker", section, section == "voice" ? "list" : "status" });
+            refresh.Click += (s, e) => run(new[] { "provider-picker", section, section == "voice" ? "list" : "status" }, null);
             var loaded = false;
-            panel.VisibleChanged += (s, e) => { if (panel.Visible && !loaded && IsHandleCreated) { loaded = true; run(new[] { "provider-picker", section, section == "voice" ? "list" : "status" }); } };
+            panel.VisibleChanged += (s, e) => { if (panel.Visible && !loaded && IsHandleCreated) { loaded = true; run(new[] { "provider-picker", section, section == "voice" ? "list" : "status" }, null); } };
             return panel;
         }
 
