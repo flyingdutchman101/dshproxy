@@ -67,8 +67,10 @@ const folder = (t, name) => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   return root;
 };
-// Whether a process of that id is running; process.kill with signal 0 only asks.
-const running = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// Whether a process of that id is running, asked of Windows' own task list.
+const running = pid => new RegExp(`\\b${pid}\\b`).test(require('child_process').spawnSync('tasklist.exe', ['/FI', `PID eq ${pid}`, '/NH'], { encoding: 'utf8', windowsHide: true }).stdout || '');
+// Ends a process this test started, with everything it started.
+const end = pid => require('child_process').spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true });
 
 // D2. The stand-in command starts a process of its own and then hangs. It starts
 // it detached, as src/self-update/desktop-host.js does: Node puts a child started
@@ -82,7 +84,7 @@ test('a CLI command that times out is ended together with the processes it start
   // Whatever happened: the pid is read here too, in case an assert came first.
   t.after(() => {
     if (!pid && fs.existsSync(pidFile)) pid = Number(fs.readFileSync(pidFile, 'utf8')) || 0;
-    if (pid && running(pid)) process.kill(pid);
+    if (pid && running(pid)) end(pid);
   });
   fs.mkdirSync(path.join(root, 'bin'));
   fs.writeFileSync(path.join(root, 'bin', 'dshproxy.js'), `
