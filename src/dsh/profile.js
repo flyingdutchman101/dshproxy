@@ -10,6 +10,7 @@ const os = require("os");
 const path = require("path");
 const YAML = require("yaml");
 const { laneId } = require("../catalog");
+const { replaceFileSync } = require("../filelock");
 
 const PLUGIN_NAME = "@deepseek-ai/dsh-llm-pi-ai";
 const ENTRY_ID = "llm-pi-ai";
@@ -142,20 +143,11 @@ function backupPath(file) {
 }
 
 // Written to a temporary file first, so an interrupted write cannot leave a
-// half-written file.
+// half-written file. The temporary file keeps the name tidy() looks for. A
+// file that cannot be replaced is not tried again: the reason the system gave
+// is what the caller needs, at once.
 function writeWhole(file, text) {
-  const temporary = `${file}.dshproxy-${process.pid}.tmp`;
-  fs.writeFileSync(temporary, text);
-  try {
-    fs.renameSync(temporary, file);
-  } catch (error) {
-    // The reason the profile could not be replaced is what the caller needs,
-    // whatever happens to the temporary file.
-    try {
-      fs.rmSync(temporary, { force: true });
-    } catch { /* swept later by tidy() */ }
-    throw error;
-  }
+  replaceFileSync(file, text, { temporary: `${file}.dshproxy-${process.pid}.tmp`, retry: false });
 }
 
 function writePatch({ file, existing, doc }, dryRun) {
@@ -336,8 +328,8 @@ function applyToProfile(profile, models, origin, home = dshHome(), options = {})
 // Options: `only` limits the profiles written; `onlyApplied` writes only the
 // profiles that already hold a DSHProxy route (used by automatic syncs, which
 // must never add DSHProxy to a profile the user did not apply it to).
-function hasRoutes(profile, home) {
-  const providersNode = findEntry(readPatch(profile, home).doc)?.getIn(["config", "providers"], true);
+function hasRoutes(doc) {
+  const providersNode = findEntry(doc)?.getIn(["config", "providers"], true);
   return YAML.isMap(providersNode) && Object.keys(ROUTES).some((key) => providersNode.has(key) || (legacyKey(key) !== null && providersNode.has(legacyKey(key))));
 }
 
@@ -348,13 +340,15 @@ function apply(models, origin, home = dshHome(), options = {}) {
   // one would start every session on it.
   if (!models.some((model) => !isVideo(model))) throw new Error("No models are available yet. Sign in to an account or add an API key first.");
   if (options.only) names = names.filter((name) => options.only.includes(name));
+  // Every profile is checked before any is written, so one unreadable profile
+  // does not leave the others half-applied. The same read says which profiles
+  // hold a DSHProxy route. Each is read again just before its own write, so
+  // that what is written is built on the file as it is then.
+  const read = new Map(names.map((name) => [name, readPatch(name, home).doc]));
   if (options.onlyApplied) {
-    names = names.filter((name) => hasRoutes(name, home));
+    names = names.filter((name) => hasRoutes(read.get(name)));
     if (!names.length) return { profiles: [], credential: { created: false, reason: "no profile has DSHProxy routes" } };
   }
-  // Every profile is checked before any is written, so one unreadable profile
-  // does not leave the others half-applied.
-  for (const profile of names) readPatch(profile, home);
   const results = names.map((profile) => applyToProfile(profile, models, origin, home, options));
   return { profiles: results, credential: ensureCredentialRef(home, options.dryRun) };
 }
@@ -547,11 +541,21 @@ function verify({ origin, lanes, models, home = dshHome() }) {
 
   for (const profile of profiles(home)) {
     const problems = [];
+    // The profile is read once, here, for every check below.
+    let doc = null;
     let providersNode = null;
     try {
-      providersNode = findEntry(readPatch(profile, home).doc)?.getIn(["config", "providers"], true);
+      doc = readPatch(profile, home).doc;
+      providersNode = findEntry(doc)?.getIn(["config", "providers"], true);
     } catch (error) {
       problems.push(error.message);
+    }
+    // One that cannot be read has that one problem: there is nothing in it
+    // to check.
+    if (!doc) {
+      result.ok = false;
+      result.profiles.push({ profile, problems });
+      continue;
     }
     if (providersNode && YAML.isMap(providersNode)) {
       // A video route that is still in the profile is checked even when no
@@ -599,7 +603,6 @@ function verify({ origin, lanes, models, home = dshHome() }) {
 
     // The default model has to point at something that exists.
     try {
-      const doc = readPatch(profile, home).doc;
       const entry = doc.contents.items.find((item) => YAML.isMap(item) && String(item.get("id") || "") === "agent-default-model");
       if (!entry) problems.push("no agent-default-model entry (a new session may start on a model that is gone)");
       else {
@@ -626,7 +629,6 @@ function verify({ origin, lanes, models, home = dshHome() }) {
     // used, long after the profile was written. One that names the video route
     // could buy.
     try {
-      const doc = readPatch(profile, home).doc;
       problems.push(...danglingReferences(doc, providersNode));
       problems.push(...videoExposures(doc).map(exposureProblem));
     } catch (error) {
