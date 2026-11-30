@@ -13,7 +13,7 @@
 |---|---|---|
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
-| S0 verify | open | |
+| S0 verify | done | lead reran: 39 pins pass on the unchanged code (the implementer showed teeth: 88 of 89 single changes in a scratch copy turn a named test red, the 89th is D1's own change); `545f6c8` |
 | S1 verify | open | |
 | S2 verify | open | |
 | S3 verify | open | |
@@ -21,11 +21,15 @@
 | Reviews (fresh context; other model family) | open | |
 | PR, CI, merge | open | |
 
-Next step: dispatch S0.
+Next step: collect S1 (teammate `p0-fix2`), then S2, then S3.
 
 ## Slices
 
 ## Rulings
+
+- Ruling: the gate was armed again as `gate-r2b.json` after S0 — because the structural test did not strip comments on a Windows checkout (CRLF), found when the same mistake failed R1's CI; no production file had changed yet, and the S0 pins are now frozen with the other tests.
+- Ruling: `runPaid`'s six internal failure sentences stay pinned word for word — because a move must not change them; a later release may free them.
+- Note (S0): a Foreplay request cancelled after its claim reads "could not complete… credits may have been consumed", never "Request cancelled…", because the real `runPaid` fails on cancel. Pinned as it is; not a criterion of this release.
 
 - Ruling: no single store for the three pickers — because file names, record shapes, lifetimes (10, 5, 10 minutes), the overflow rule, the privacy rule (voice keeps no text) and every sentence differ, and the video journal would give the others its 60-second rule and ceiling.
 - Ruling: no single kill-and-timeout rule — because the three rules are each pinned and were ruled intended in 0025.
