@@ -43,6 +43,6 @@ $out = Join-Path $root 'DSHProxy.exe'
     "/out:$out" "/win32icon:$icon" `
     /reference:Accessibility.dll /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.Net.dll `
     @resources "/resource:$icon,app.ico" `
-    (Join-Path $app 'DSHProxyApp.cs') (Join-Path $app 'Skin.cs') (Join-Path $app 'WindowsLaneEditor.cs') (Join-Path $app 'WindowsApiCatalog.cs') (Join-Path $app 'DisplayContract.cs') (Join-Path $app 'BuildInfo.cs')
+    (Join-Path $app 'DSHProxyApp.cs') (Join-Path $app 'Cli.cs') (Join-Path $app 'SignInDialog.cs') (Join-Path $app 'MainForm.cs') (Join-Path $app 'MainForm.Layout.cs') (Join-Path $app 'MainForm.Gateway.cs') (Join-Path $app 'MainForm.Status.cs') (Join-Path $app 'MainForm.Accounts.cs') (Join-Path $app 'MainForm.Models.cs') (Join-Path $app 'MainForm.Pickers.cs') (Join-Path $app 'MainForm.Video.cs') (Join-Path $app 'MainForm.VideoKeys.cs') (Join-Path $app 'MainForm.Krea.cs') (Join-Path $app 'MainForm.Restart.cs') (Join-Path $app 'MainForm.Setup.cs') (Join-Path $app 'VideoSettings.cs') (Join-Path $app 'HarnessSetup.cs') (Join-Path $app 'Krea.cs') (Join-Path $app 'GatewayStatus.cs') (Join-Path $app 'IdleStop.cs') (Join-Path $app 'Dialogs.cs') (Join-Path $app 'Skin.cs') (Join-Path $app 'WindowsLaneEditor.cs') (Join-Path $app 'WindowsApiCatalog.cs') (Join-Path $app 'DisplayContract.cs') (Join-Path $app 'BuildInfo.cs')
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 Write-Host "Built $out"
