@@ -12,7 +12,7 @@ const { PREFIX: CONTROL_PREFIX, createControl, newToken, writeToken } = require(
 const { createFailover } = require("./gateway/failover");
 const { createGateway, STATUS_PATH } = require("./gateway/server");
 const { createSessions } = require("./gateway/sessions");
-const { createResolver, describe, availability } = require("./lanes");
+const { createResolver, describe } = require("./lanes");
 const { createLimits } = require("./limits");
 const { createAccountOrder } = require("./primary");
 const { createLogins } = require("./login");
@@ -25,53 +25,13 @@ const { checkForUpdate, createUpdater } = require("./backend/updater");
 const { runTrial } = require("./backend/trial");
 const settingsFile = require("./settings");
 const presets = require("./presets");
+const { createDrain } = require("./daemon/drain");
+const { createOfferings } = require("./daemon/offerings");
 
-const ACCOUNT_CACHE_MS = 5000;
 // The model catalog and the backend's model list are refreshed this often.
 const DISCOVERY_MS = 3 * 60 * 60 * 1000;
 // GitHub is asked for a newer backend this often.
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
-// How long a stop waits for a moment with nothing in flight when it is not
-// told, and the longest wait the control interface accepts.
-const IDLE_WAIT_SECONDS = 300;
-const MAX_IDLE_WAIT_SECONDS = 24 * 60 * 60;
-// The longest delay a timer can hold.
-const MAX_TIMER_MS = 2 ** 31 - 1;
-// After the answer to a stop call the process ends once the caller has hung
-// up. A caller that keeps the connection open is cut off after this long.
-const HANG_UP_MS = 2000;
-
-// Counts the requests in flight on an HTTP server: those for which
-// `counted(req)` holds, from the moment their head has been read until their
-// answer has ended. `ended(count)` is called each time one ends.
-//
-// The count rises in the server's "request" event itself, before the handler
-// has done anything, so a request the server has taken is never missed. It
-// falls when the response closes or the connection does, whichever comes
-// first: a response that ends normally, a client that goes away, a backend
-// that fails and a connection that is destroyed all end in one of the two. A
-// request waiting behind another on the same connection has no response
-// stream of its own yet, so only the connection tells when it is over.
-function countRequests(server, counted, ended) {
-  let count = 0;
-  server.prependListener("request", (req, res) => {
-    const socket = req.socket;
-    if (!counted(req) || !socket || socket.closed) return;
-    count += 1;
-    let over = false;
-    const end = () => {
-      if (over) return;
-      over = true;
-      res.removeListener("close", end);
-      socket.removeListener("close", end);
-      count -= 1;
-      ended(count);
-    };
-    res.once("close", end);
-    socket.once("close", end);
-  });
-  return () => count;
-}
 
 // The model IDs and figures DeepSeek Harness is given, for comparing two lists.
 function fingerprint(models) {
@@ -109,53 +69,10 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   const supervisor = superviseBackend({ binary: backend.path, configPath: paths.config, host: settings.host, port: settings.backendPort, pidFile: paths.backendPid, log });
   await supervisor.start();
 
-  // Accounts can be added while the gateway runs, so they are re-read, but not
-  // on every request.
-  let cached = { at: 0, active: state.activeAccounts };
-  const activeAccounts = () => {
-    if (Date.now() - cached.at > ACCOUNT_CACHE_MS) cached = { at: Date.now(), active: accounts.activeProviders(state.authDir) };
-    return cached.active;
-  };
-  // Subscription models come from the latest discovery; API-key models from
-  // the saved keys. Re-read when the model list or the accounts change.
-  let offered = { isAvailable: state.isAvailable, at: Date.now() };
-  let imageCache = { at: 0, map: new Map() };
-  const imageModels = () => {
-    if (Date.now() - imageCache.at > ACCOUNT_CACHE_MS) {
-      try {
-        const offered = app.offeredModels(settings, activeAccounts(), state.readable, app.readDiscovery(state.home));
-        imageCache = { at: Date.now(), map: new Map(offered.models.map((m) => [m.id, !Array.isArray(m.input) || m.input.length === 0 || m.input.includes("image")])) };
-      } catch {
-        imageCache = { at: Date.now(), map: new Map() };
-      }
-    }
-    return imageCache.map;
-  };
-  const isAvailable = (model) => {
-    if (Date.now() - offered.at > ACCOUNT_CACHE_MS) {
-      const discovery = app.readDiscovery(state.home);
-      // The custom endpoints are passed like at the start: left out, their
-      // models would stop being available at the first re-read.
-      offered = { isAvailable: app.offeredModels(settings, activeAccounts(), state.readable, discovery, state.custom).isAvailable, at: Date.now() };
-    }
-    return offered.isAvailable(model) || availability({ accounts: activeAccounts(), providers: state.readable })(model);
-  };
-
-
-  // Which account serves which model, so a lane can skip an account that is
-  // rate-limiting instead of walking all of its models.
-  let accountCache = { at: 0, accounts: new Map() };
-  const accountOf = (model) => {
-    if (Date.now() - accountCache.at > ACCOUNT_CACHE_MS) {
-      try {
-        const list = app.offeredModels(settings, activeAccounts(), state.readable, app.readDiscovery(state.home)).models;
-        accountCache = { at: Date.now(), accounts: new Map(list.filter((item) => item.account).map((item) => [item.id, item.account])) };
-      } catch {
-        accountCache = { at: Date.now(), accounts: new Map() };
-      }
-    }
-    return accountCache.accounts.get(model) || null;
-  };
+  // What is offered: worked out again a few seconds later, or at the next
+  // request once something it depends on has changed.
+  const offerings = createOfferings({ settings, current: () => state });
+  const { activeAccounts, isAvailable } = offerings;
 
   // ---- Model discovery: the catalog plus what the backend serves ----
   let discoveryError = null;
@@ -182,7 +99,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     }
     app.saveDiscovery(state.home, { catalog: catalogJson, served, fetchedAt: new Date().toISOString(), catalogError });
     discoveryError = catalogError;
-    offered.at = 0;
+    offerings.invalidate();
   }
 
   // Re-applies the DeepSeek Harness routes when the offered models change, if
@@ -213,7 +130,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     // the file says otherwise, it is worked out again at the next request and
     // not when its few seconds are over: a model the file switches off must
     // not go on serving meanwhile.
-    if (JSON.stringify(taken) !== JSON.stringify({ lanes: settings.lanes, models: settings.models, primary: settings.primary })) offered.at = 0;
+    if (JSON.stringify(taken) !== JSON.stringify({ lanes: settings.lanes, models: settings.models, primary: settings.primary })) offerings.invalidate();
     Object.assign(settings, taken);
     if (primaryChanged) order.refresh();
     state = await app.snapshot(state.home);
@@ -265,8 +182,27 @@ async function start({ home, print = console.log, restart = null, exit = null, b
 
   const failover = createFailover({ cooldownMs: settings.cooldownMinutes * 60 * 1000, threshold: settings.failureThreshold });
   const startedAt = new Date().toISOString();
-  // Requests in flight; set once the gateway exists.
-  let inFlight = () => 0;
+  // Requests in flight, and stopping. Everything but the port and the backend
+  // is let go of first.
+  const drain = createDrain({
+    log,
+    exit,
+    release: () => {
+      for (const timer of timers) clearTimeout(timer);
+      order.stop();
+      clearTimeout(changeTimer);
+      logins.closeAll();
+      fs.rmSync(paths.controlToken, { force: true });
+    },
+    stopBackend: () => supervisor.stop()
+  });
+  const { inFlight } = drain;
+  // A rung is skipped until the later of its model's own time and its
+  // account's, when the account is rate-limiting.
+  const coolingUntil = (model) => {
+    const times = [failover.coolingUntil(model), failover.accountCoolingUntil(offerings.accountOf(model))].filter(Boolean);
+    return times.length ? new Date(Math.max(...times)).toISOString() : null;
+  };
   const status = () => ({
     version: app.version,
     startedAt,
@@ -278,7 +214,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     discovery: { error: discoveryError, harness: harnessNote },
     lanes: Object.entries(settings.lanes).map(([name, ladder]) => ({
       name,
-      ladder: ladder.map((model) => ({ model, available: isAvailable(model), coolingUntil: failover.coolingUntil(model)?.toISOString() ?? null }))
+      ladder: ladder.map((model) => ({ model, available: isAvailable(model), coolingUntil: coolingUntil(model) }))
     })),
     accounts: accounts.list(state.authDir).map(({ file, provider, account, disabled }) => ({ provider, account, disabled, primary: settings.primary[provider] === file })),
     apiKeys: { readable: Object.keys(state.readable), unreadable: state.unreadable },
@@ -300,7 +236,8 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   // The accounts changed (signed in or out, paused, resumed, limit reset):
   // what was learned about which model is out of quota no longer holds.
   const afterChange = () => {
-    cached = { at: 0, active: cached.active };
+    // What is offered is worked out again at the next request.
+    offerings.invalidate();
     limits.clear();
     failover.clear();
     // A signed-out account's file is gone, and one signed in again is new:
@@ -371,6 +308,9 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         else current.primary[account.provider] = account.file;
         settingsFile.save(current, state.home);
         settings.primary = current.primary;
+        // Another account serves first now: what was learned about rate
+        // limits no longer holds.
+        failover.clear();
         const result = await order.apply();
         if (result.failed.length) throw new Error(`The backend did not accept the change: ${result.failed[0].error}`);
         log(primary === false ? `${account.label} has no primary account now` : `${account.label} (${account.account}) is the primary account`);
@@ -397,7 +337,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         current.models = { extra: [...extra], hidden: [...hidden] };
         settingsFile.save(current, state.home);
         Object.assign(settings.models, current.models);
-        offered.at = 0;
+        offerings.invalidate();
         const result = await syncHarness(`${modelId} switched ${on ? "on" : "off"}`);
         return { ok: true, harnessChanged: Boolean(result.changed) };
       },
@@ -414,7 +354,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         if (!changed.length) throw new Error("Nothing to change.");
         settingsFile.save(current, state.home);
         Object.assign(settings.lanes, current.lanes);
-        offered.at = 0;
+        offerings.invalidate();
         log(`lanes ${changed.join(", ")}: ${from} replaced by ${to}`);
         await syncHarness("lanes changed");
         return { ok: true, lanes: changed };
@@ -450,7 +390,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         current.lanes = lanes;
         settingsFile.save(current, state.home);
         settings.lanes = current.lanes;
-        offered.at = 0;
+        offerings.invalidate();
         log(`lane ${from === laneName ? laneName : `${from} renamed to ${laneName}`}: ${ladder.join(" > ")}`);
         const result = await syncHarness(`lane ${laneName} changed`);
         return { ok: true, name: laneName, models: [...ladder], harnessChanged: Boolean(result.changed) };
@@ -463,7 +403,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         current.lanes = JSON.parse(JSON.stringify(preset.lanes));
         settingsFile.save(current, state.home);
         settings.lanes = current.lanes;
-        offered.at = 0;
+        offerings.invalidate();
         log(`routing preset: ${preset.label}`);
         const result = await syncHarness(`routing preset ${preset.label}`);
         return { ok: true, preset: presets.describe(current.lanes), harnessChanged: Boolean(result.changed) };
@@ -475,55 +415,8 @@ async function start({ home, print = console.log, restart = null, exit = null, b
         return updater.apply(found.lock);
       },
       "POST update/rollback": () => updater.rollback(),
-      // Stops this gateway at a moment with nothing in flight, waiting at most
-      // `waitSeconds` for one. Answers { stopped: true } once the port is
-      // closed and the backend has exited; the process ends when the caller
-      // has hung up. Answers { stopped: false, inFlight } when the wait ran
-      // out: nothing changed.
-      "POST stop": async ({ waitSeconds = IDLE_WAIT_SECONDS }, _query, { res }) => {
-        if (!Number.isInteger(waitSeconds) || waitSeconds < 0 || waitSeconds > MAX_IDLE_WAIT_SECONDS) throw new Error(`waitSeconds must be a whole number from 0 to ${MAX_IDLE_WAIT_SECONDS}.`);
-        // A caller that goes away is not waited for: the gateway would stop
-        // later with nobody there to start it again.
-        const caller = new AbortController();
-        const gone = () => caller.abort();
-        if (res.destroyed) caller.abort();
-        else res.once("close", gone);
-        // The stop closes every connection but this one, which carries the answer.
-        const socket = res.socket;
-        answering.add(socket);
-        if (inFlight()) log(`stop when idle requested: waiting up to ${waitSeconds} s (${inFlight()} in flight)`);
-        const result = await stop({ whenIdle: true, waitMs: waitSeconds * 1000, signal: caller.signal });
-        res.removeListener("close", gone);
-        if (!result.stopped) {
-          answering.delete(socket);
-          log(caller.signal.aborted ? "stop when idle: the caller went away; the gateway keeps running" : `stop when idle: still ${result.inFlight} in flight after ${waitSeconds} s; the gateway keeps running`);
-          return result;
-        }
-        // The process must not end while this connection is open. Windows
-        // resets the connections of a process that ends, and a reset throws
-        // away what the other side has not read yet: a caller that is slow to
-        // read would lose the answer and not know that the gateway stopped.
-        // So the gateway does not hang up after the answer, whatever the
-        // caller asked for: the caller does, once it has read it, and the
-        // process ends when the connection has closed. A caller that does not
-        // hang up is not waited for long.
-        res.setHeader("connection", "keep-alive");
-        const leave = () => {
-          clearTimeout(limit);
-          answering.delete(socket);
-          if (!answering.size && exit && !exited) {
-            exited = true;
-            exit();
-          }
-        };
-        const limit = setTimeout(() => {
-          log(`stop when idle: the caller did not close its connection within ${HANG_UP_MS / 1000} s of the answer; closing it`);
-          socket.destroy();
-        }, HANG_UP_MS);
-        if (socket.closed) setImmediate(leave);
-        else socket.once("close", leave);
-        return result;
-      }
+      // Stops this gateway at a moment with nothing in flight (see drain.js).
+      "POST stop": async ({ waitSeconds }, _query, { res }) => drain.answerStop(res, waitSeconds)
     }
   });
 
@@ -531,13 +424,10 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     upstream: { host: settings.host, port: settings.backendPort },
     resolve: createResolver({ lanes: () => settings.lanes, isAvailable }),
     describe,
-    // Which models can take an image. Read from the offered models (their
-    // input lists) and refreshed on the same cache as the accounts.
-    accountOf,
-    supportsImages: (id) => {
-      const model = imageModels().get(id);
-      return model === undefined ? true : model;
-    },
+    // Which account serves a model, and which models can take an image (from
+    // their input lists), from the same snapshot of what is offered.
+    accountOf: offerings.accountOf,
+    supportsImages: offerings.supportsImages,
     failover,
     // When a subscription model's quota returns, from the provider's own usage
     // report (the cached one the Accounts page shows).
@@ -564,26 +454,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
   // ---- Requests in flight, and stopping when there are none ----
   // Everything the gateway forwards is counted. What it answers itself is
   // not: its status and the control calls.
-  const ownRequest = (req) => (req.method === "GET" && req.url === STATUS_PATH) || req.url.startsWith(CONTROL_PREFIX);
-  inFlight = countRequests(gateway, (req) => !ownRequest(req), (count) => {
-    // The moment a stop is waiting for. The port is closed before this tick
-    // ends, so no request can be taken between the count and the stop.
-    if (count === 0 && waiting.size && !stopping) {
-      log("stopping at a moment with no request in flight");
-      stopNow();
-    }
-  });
-  const connections = new Set();
-  gateway.on("connection", (socket) => {
-    connections.add(socket);
-    socket.once("close", () => connections.delete(socket));
-  });
-  // Stops that wait for an idle moment; the connections of the control calls
-  // among them, which outlive the stop until they are answered.
-  const waiting = new Set();
-  const answering = new Set();
-  let stopping = null;
-  let exited = false;
+  drain.attach(gateway, (req) => !((req.method === "GET" && req.url === STATUS_PATH) || req.url.startsWith(CONTROL_PREFIX)));
 
   try {
     await new Promise((resolve, reject) => {
@@ -607,60 +478,7 @@ async function start({ home, print = console.log, restart = null, exit = null, b
     setInterval(() => checkUpdate(), UPDATE_CHECK_MS)
   ];
 
-  // Stops at once, cutting whatever is in flight. Resolves once the gateway
-  // port is closed and the backend has exited. Asked again, it gives the same
-  // answer: there is one stop.
-  function stopNow() {
-    if (stopping) return stopping;
-    for (const timer of timers) clearTimeout(timer);
-    order.stop();
-    clearTimeout(changeTimer);
-    logins.closeAll();
-    fs.rmSync(paths.controlToken, { force: true });
-    // The port stops accepting here, not later.
-    gateway.close();
-    const closed = [...connections].filter((socket) => !answering.has(socket)).map((socket) => new Promise((resolve) => {
-      socket.once("close", resolve);
-      socket.destroy();
-    }));
-    stopping = Promise.all([Promise.all(closed), supervisor.stop()]);
-    for (const wait of [...waiting]) wait.settle(stopping.then(() => ({ stopped: true })));
-    return stopping;
-  }
-
-  // Keeps serving until a moment with nothing in flight and stops then.
-  // Resolves { stopped: true } once stopped, or { stopped: false, inFlight }
-  // when `waitMs` passed, or `signal` was aborted, first: nothing changed then.
-  function stopWhenIdle(waitMs, signal = null) {
-    const stopped = () => ({ stopped: true });
-    if (stopping) return stopping.then(stopped);
-    if (signal?.aborted) return Promise.resolve({ stopped: false, inFlight: inFlight() });
-    if (inFlight() === 0) {
-      log("stopping at a moment with no request in flight");
-      return stopNow().then(stopped);
-    }
-    if (!(waitMs > 0)) return Promise.resolve({ stopped: false, inFlight: inFlight() });
-    return new Promise((resolve) => {
-      const wait = {
-        settle(value) {
-          clearTimeout(timer);
-          if (signal) signal.removeEventListener("abort", giveUp);
-          waiting.delete(wait);
-          resolve(value);
-        }
-      };
-      const giveUp = () => wait.settle({ stopped: false, inFlight: inFlight() });
-      const timer = setTimeout(giveUp, Math.min(waitMs, MAX_TIMER_MS));
-      if (signal) signal.addEventListener("abort", giveUp, { once: true });
-      waiting.add(wait);
-    });
-  }
-
-  // `stop()` stops at once. `stop({ whenIdle: true, waitMs, signal })` waits
-  // for an idle moment, for `waitMs` at most (five minutes when not given);
-  // aborting `signal` calls the wait off.
-  const stop = (options) => (options?.whenIdle ? stopWhenIdle(options.waitMs === undefined ? IDLE_WAIT_SECONDS * 1000 : Number(options.waitMs), options.signal || null) : stopNow());
-  return { origin: state.origin, status, stop, inFlight, log };
+  return { origin: state.origin, status, stop: drain.stop, inFlight, log };
 }
 
 module.exports = { start };
