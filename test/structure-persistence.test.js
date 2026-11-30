@@ -80,6 +80,12 @@ test("no require cycle under src/", () => {
   assert.deepEqual(cycles, []);
 });
 
+// On Windows the sources are checked out with CRLF line ends, and a comment
+// line that ends in a carriage return is not recognised as one by code(). The
+// rules below judge names, so a comment that speaks of renaming must not
+// count: they read the source with the carriage returns taken out.
+const plain = (text) => code(text.replace(/\r/g, ""));
+
 // Rule A, tightened after review: the call can also be reached without a dot
 // before it (`const { renameSync } = require("fs")`, `fs["renameSync"]`). So
 // outside src/filelock.js and the files that hold the listed moves, the names
@@ -89,7 +95,7 @@ test("outside src/filelock.js and the listed moves, no source under src/ names r
   for (const file of sources()) {
     const name = relative(file);
     if (name === "src/filelock.js" || MOVES[name]) continue;
-    const lines = code(fs.readFileSync(file, "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
+    const lines = plain(fs.readFileSync(file, "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
     lines.forEach((line, index) => {
       if (/\brename(Sync)?\b/.test(line)) named.push(`${name}:${index + 1}`);
     });
@@ -103,7 +109,7 @@ test("outside src/filelock.js and the listed moves, no source under src/ names r
 test("the files that move things hold exactly the listed number of renames", () => {
   const counts = {};
   for (const name of Object.keys(MOVES)) {
-    const lines = code(fs.readFileSync(path.join(SRC, "..", name), "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
+    const lines = plain(fs.readFileSync(path.join(SRC, "..", name), "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
     counts[name] = lines.filter((line) => /\brename(Sync)?\b/.test(line)).length;
   }
   assert.deepEqual(counts, MOVES);
@@ -115,7 +121,7 @@ test("nothing under bin/ or the plugin's lib/ names rename or renameSync", () =>
   const named = [];
   for (const folder of ["bin", "integrations/dsh-video/lib"]) {
     for (const file of sources(path.join(SRC, "..", folder))) {
-      const lines = code(fs.readFileSync(file, "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
+      const lines = plain(fs.readFileSync(file, "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
       lines.forEach((line, index) => {
         if (/\brename(Sync)?\b/.test(line)) named.push(`${relative(file)}:${index + 1}`);
       });
