@@ -22,7 +22,7 @@ TRACKED = set('LICENSE package.json package-lock.json backend.lock.json bin/dshp
 TRACKED.update('app/logos/'+name+'.png' for name in 'alibaba antigravity bytedance claude codex deepseek kimi krea minimax mistral moonshot openrouter qwen zai'.split())
 TRACKED.update(PLUGIN+name for name in '''FOREPLAY.md README.md cordis.patch.yml icon.svg index.js locale/en.json package.json runner.cjs lib/antigravity-picker.js lib/antigravity-setup.js lib/bridge.js lib/config.js lib/foreplay-policy.js lib/foreplay.js lib/submit.js lib/tools.js'''.split())
 for subdir, names in {
-    '': 'accounts api-catalog app catalog cli control daemon default-lanes display filelock keywrap-darwin lanes limits login models presets primary secrets settings',
+    '': 'accounts api-catalog app catalog cli control daemon default-lanes display filelock keywrap-darwin lanes limits login models platform presets primary secrets settings',
     'antigravity-cli/': 'client desktop process-tree provider setup-platform setup', 'backend/': 'config install management supervisor trial updater',
     'dsh/': 'bundle profile', 'gateway/': 'content failover request server sessions', 'krea-helper/': 'mcp oauth',
     'provider-picker/': 'foreplay-child foreplay-tools index settings voice-child voice', 'research/': 'command',
