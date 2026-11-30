@@ -308,13 +308,13 @@ extension AppStore {
             harnessSetup = setup
             harnessReadAt = Date()
             guard await decide(.applyChecklist(setup)), !quitting else { return }
-            sheet = .applyBusy("Writing the routes\u{2026}")
-            guard let applied = await cli(["dsh", "apply"], timeout: 120) else { sheet = nil; return }
+            showSheet(.applyBusy("Writing the routes\u{2026}"), by: .task)
+            guard let applied = await cli(["dsh", "apply"], timeout: 120) else { clearTaskSheet(); return }
             let text = AppStore.text(applied)
             addLog(text)
             refreshStatus()
             if applied.code != 0 {
-                sheet = nil
+                clearTaskSheet()
                 let code = applied.code.map(String.init) ?? "?"
                 await inform("Apply to DeepSeek Harness", text.isEmpty ? "The chat routes were not written: the DSHProxy command ended with code \(code)." : text, style: .critical)
                 return
@@ -333,8 +333,8 @@ extension AppStore {
                     return
                 }
             }
-            sheet = .applyBusy("Installing the video tools\u{2026}")
-            guard let installed = await cli(HarnessSetup.installArguments, timeout: 180) else { sheet = nil; return }
+            showSheet(.applyBusy("Installing the video tools\u{2026}"), by: .task)
+            guard let installed = await cli(HarnessSetup.installArguments, timeout: 180) else { clearTaskSheet(); return }
             let answer = HarnessInstall.read(code: installed.code, stdout: installed.stdout, stderr: installed.stderr)
             addLog("Video tools: " + (answer.ok ? "installed in DeepSeek Harness." : "not installed.") + (answer.message.isEmpty ? "" : " " + answer.message))
             await showApplyResult(setup.summary(applied: text, outcome: answer.ok ? .installed : .failed, install: answer, folder: folder))
@@ -342,23 +342,68 @@ extension AppStore {
     }
 
     private func showApplyResult(_ result: SetupResult) async {
-        sheet = .applyResult(result)
+        showSheet(.applyResult(result), by: .task)
         await readHarnessSetup()
     }
 
-    /// Shows a sheet that answers yes or no (the checklist, the wait for DeepSeek Harness to quit).
+    /// Shows a sheet that answers yes or no (the checklist, the wait for DeepSeek Harness to quit). A
+    /// question that cannot be shown (the person's sheet is up) is skipped: the step's caller goes on as if
+    /// the answer was no, and the log says why.
     func decide(_ kind: SheetKind) async -> Bool {
-        await withCheckedContinuation { continuation in
+        guard showSheet(kind, by: .decision) else {
+            addLog("Apply to DeepSeek Harness: the question could not be shown while another sheet is open, so that step was skipped.", .warn)
+            return false
+        }
+        decisionSheetID = kind.id
+        return await withCheckedContinuation { continuation in
             decision = { continuation.resume(returning: $0) }
-            sheet = kind
         }
     }
 
     func answer(_ yes: Bool) {
         let done = decision
         decision = nil
-        if !yes { sheet = nil }
+        if let id = decisionSheetID {
+            decisionSheetID = nil
+            // Yes leaves the decision's sheet on screen for the task's next step to replace; no closes that
+            // sheet only, never one the person opened over it.
+            if yes { sheetFlow.handToTask(id) } else { clearSheet(id) }
+        }
         done?(yes)
+    }
+
+    // MARK: The sheet flow
+
+    /// Puts `kind` on screen when `actor` may (SheetFlow): the task only over nothing or its own sheet, a
+    /// decision also over the task's, the person always. A refused step goes on without its sheet.
+    @discardableResult
+    func showSheet(_ kind: SheetKind, by actor: SheetActor) -> Bool {
+        sheetFlow.observe(onScreen: sheet?.id)
+        guard sheetFlow.show(kind.id, by: actor) else { return false }
+        sheet = kind
+        return true
+    }
+
+    /// Clears a sheet only while it is still the one on screen: one the person opened over it stays.
+    func clearSheet(_ id: String) {
+        sheetFlow.dismiss(id)
+        if sheet?.id == id { sheet = nil }
+    }
+
+    /// Clears the busy sheet the task itself put up, if it is still up.
+    func clearTaskSheet() {
+        sheetFlow.observe(onScreen: sheet?.id)
+        guard let current = sheetFlow.current, current.by == .task else { return }
+        clearSheet(current.id)
+    }
+
+    /// The window closed the sheet on screen. A decision still waiting is answered no (its step goes on
+    /// without the question); a close also tells the flow the screen is empty, so a later step can show
+    /// again. Some SwiftUI versions call this when one sheet replaces another: the binding still has the
+    /// new sheet then, and nothing is forgotten.
+    func sheetClosed() {
+        if sheet == nil { sheetFlow.observe(onScreen: nil) }
+        if decision != nil { answer(false) }
     }
 }
 

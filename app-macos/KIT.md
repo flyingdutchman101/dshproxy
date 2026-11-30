@@ -25,7 +25,7 @@ swift run --package-path app-macos KitChecks IdleStop   # only the checks whose 
 ```
 
 Each check prints one line (`ok    <name> (<seconds> s)` or `FAIL  <name>: <why>`). Then a count line
-(`53 checks ran.`, or with a word `4 of 53 checks ran (names containing "IdleStop").`) and last, always,
+(`58 checks ran.`, or with a word `4 of 58 checks ran (names containing "IdleStop").`) and last, always,
 `N passed, M failed`, which CI and tools read. The exit code is 0 when every check that ran passed, 1 when one
 failed or when the word matched no check name (so a mistyped word is not a green run), 2 for more than one argument.
 The word is matched anywhere in a check's name, ignoring case; it selects checks, not files. The names
@@ -47,6 +47,7 @@ gateway ignoring SIGTERM.
 | `LoginItem.swift` | 6c. `LoginItem` (start at login) | 1 |
 | `Mapping.swift` | 7. Mapping, with the Antigravity CLI, provider picker, voice, video and Krea checks | 23 |
 | `DisplayContract.swift` | 8. The display contract (and the voice medical-note check) | 4 |
+| `SheetFlow.swift` | 12. The sheet flow: who may show and clear a sheet while Apply runs | 5 |
 
 `main.swift` calls each file's `check…()` function in this order, the order the checks ran in when they were one
 file. A new check goes into its subject's function; a new subject is a new file plus one line in the runner.
@@ -230,3 +231,32 @@ public struct LoginItem {
 ```
 
 The macOS counterpart of the Windows Run key `"<exe>" --hidden`. A LaunchAgent rather than `SMAppService.mainApp` because it carries `--hidden` (start in the menu bar without the window) and works the same for an ad-hoc signed app wherever it is; this Mac already runs one (the gateway agent of 23 Nov). Check 6c, red first ("cannot find 'LoginItem'").
+
+## Added for the sheet flow, 30 Nov: `SheetFlow` (who may show a sheet)
+
+```swift
+public enum SheetActor: Equatable { case task, person, decision }
+
+public struct SheetFlow: Equatable {
+    public struct Shown: Equatable { public let id: String; public let by: SheetActor }
+    public private(set) var current: Shown?
+    public init()
+    public func allows(_ actor: SheetActor) -> Bool
+    /// False when the actor may not replace the sheet that is up; the caller goes on without its sheet.
+    public mutating func show(_ id: String, by actor: SheetActor) -> Bool
+    /// A sheet the flow did not show is the person's (the app's other sheet sites are buttons and menu
+    /// items); nil means nothing is up, so a later step may show.
+    public mutating func observe(onScreen id: String?)
+    /// Clears only the sheet that is up: a late dismissal cannot close a newer sheet.
+    public mutating func dismiss(_ id: String)
+    /// A decision's yes leaves its sheet on screen, and the task's next step replaces it.
+    public mutating func handToTask(_ id: String)
+}
+```
+
+The rule is `docs/work/0034-mac-sheet-flow/spec.md`: the task may show or clear only over nothing or its own
+sheet, the person may always show, a decision may also replace the task's or another decision's sheet. The app
+keeps `sheet` as it was: the Apply task, `decide`/`answer` and the window's dismissal use this model, and every
+other sheet site (keys, lanes, reset, route, output) still writes `sheet` directly, as the person's own action.
+Check 12, red first against a plain optional id with no owner: the task replaced the person's sheet and a stale
+answer closed it; the five checks then pass.

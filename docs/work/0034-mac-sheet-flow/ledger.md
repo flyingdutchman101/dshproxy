@@ -12,10 +12,10 @@
 | Gate | Status | Evidence |
 |---|---|---|
 | Spec and brief | done | [spec.md](spec.md), [plan.md](plan.md), [briefs/S1.md](briefs/S1.md) |
-| S1 (module + checks, red first) | in progress | |
-| S2 (app wiring, build) | pending | |
+| S1 (module + checks, red first) | done | the same five checks ran first against the old rule (one optional id, no owner) and failed on the defect itself (`expected "add", got "harness-wait"`, `got nil`, `got "apply-busy"`); with `SheetFlow` they pass. Lead reran: 58/58 KitChecks; making the rule permissive again turns 3 of the 5 red, so they have teeth |
+| S2 (app wiring, build) | done in S1 (the brief asked for it there) | `applyToHarness`, `decide`, `answer`, `sheetClosed` in `RootView`; lead reran `bash app-macos/build.sh` → ad hoc signed, passes; full Node suite 1755 tests, 0 failing |
 | Keychain test robustness | done | the 3-second elapsed bound was the flake: 8 clean runs and 3 under eight busy loops pass; the one-second limit itself is still asserted through the expected sentence |
-| Reviews | pending | |
+| Reviews | pending | a small UI-rule change with KitChecks red-first; one review of the diff before the merge |
 | PR, CI, merge | pending | |
 
 ## Rulings

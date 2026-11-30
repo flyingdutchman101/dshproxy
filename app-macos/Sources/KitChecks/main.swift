@@ -116,6 +116,7 @@ await checkStreamingCommand()   // StreamingCommand.swift
 await checkLoginItem()          // LoginItem.swift
 await checkMapping()            // Mapping.swift
 await checkDisplayContract()    // DisplayContract.swift
+await checkSheetFlow()          // SheetFlow.swift
 
 // MARK: - End
 

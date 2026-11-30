@@ -164,7 +164,13 @@ for (const [name, state, message] of [
       assert.equal(error.message.split('. ').length <= 3, true);
       return true;
     });
-    assert.ok(Date.now() - started < 3000, 'the call was not ended in time');
+    // The one-second limit is asserted through the sentence above; this bound
+    // only catches a call that never ends. It was three seconds, and under a
+    // load average of 22–25 starting the stand-in program alone took longer
+    // than that (docs/work/0026-persistence/ledger.md), so the test flaked
+    // without anything being wrong. Generous, because a slow machine is not a
+    // defect.
+    assert.ok(Date.now() - started < 15000, 'the call was not ended in time');
     assert.deepEqual(fs.readdirSync(dir), []);
     assert.deepEqual(fake.calls().map((one) => one.args[0]), ['find-generic-password']);
   });

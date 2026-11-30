@@ -116,6 +116,11 @@ final class AppStore: ObservableObject {
     @Published var workspace: Workspace = .chat
     @Published var section: Section = .accounts
     @Published var sheet: SheetKind?
+    /// Who showed `sheet`, for the flow that can overlap with the person's own sheet
+    /// (docs/work/0034-mac-sheet-flow/spec.md). Every other sheet site still writes `sheet` directly.
+    var sheetFlow = SheetFlow()
+    /// The id of the yes/no sheet waiting for an answer, so its answer clears only that sheet.
+    var decisionSheetID: String?
     @Published var log: [LogLine] = []
     @Published var notice: String?
     @Published var busy = 0

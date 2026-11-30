@@ -30,7 +30,7 @@ struct RootView: View {
         }
         .frame(minWidth: 860, minHeight: 540)
         .overlay(alignment: .bottom) { NoticeView(text: store.notice).padding(.bottom, 44) }
-        .sheet(item: $store.sheet, onDismiss: { if store.decision != nil { store.answer(false) } }) { kind in SheetHost(store: store, kind: kind) }
+        .sheet(item: $store.sheet, onDismiss: { store.sheetClosed() }) { kind in SheetHost(store: store, kind: kind) }
     }
 }
 
