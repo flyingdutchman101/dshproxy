@@ -29,10 +29,12 @@ That each structural test is a good definition of its release. That is decided w
 | R3 | Catalog and display metadata as Node JSON contracts | P1-7 | `structure-contracts` | `0029-display-contracts` | merged, `b52aee4` |
 | R4 | Core Node modules split; provider and platform registries | P2-8 | `structure-modules` | `0030-core-modules` | merged, `80af96d` |
 | R5 | Harness plugin: scope, error codes, formatting | P2-9 | `structure-plugin` | `0031-plugin-cleanup` | merged, `57d50bf` |
-| R6 | Desktop apps split; native leaks | P2-10 | `structure-desktop` | `0032-desktop-split` (branch `r6-desktop`) | in progress |
-| R7 | Packaging manifest, Swift test target, icon, docs prune | P3-11, P3-12 | `structure-packaging` | `0033-packaging` (branch `r7-packaging`) | in progress |
+| R6 | Desktop apps split; native leaks | P2-10 | `structure-desktop` | `0032-desktop-split` | merged, `3c0ac84` |
+| R7 | Packaging manifest, KitChecks structure (no XCTest target: ruled), icon, docs prune | P3-11, P3-12 | `structure-packaging` | `0033-packaging` | merged, `f980d68` |
 
-Next step: finish R6 and R7 (R1–R5 are merged into `main`; state recorded 30 Nov 2026 by R7).
+State (30 Nov 2026, 14:20): all seven releases merged into `main`; CI green on `main` after each merge; the program gate (`.agents/program-gate/gate-program.json`: all seven structural tests on `main`, CI green on the final commit) passed. Done.
+
+Open outside the program: the Harness sync repairs a default model that names a paused DSHProxy model to a lane and does not switch it back on resume (asked 29 Nov, unanswered).
 
 ## Rulings
 
