@@ -1,0 +1,40 @@
+# Ledger: R5 — Harness plugin clean-up
+
+## Completion contract
+
+- **Outcome**: on `main`, outcomes in the plugin and the video picker child are decided by codes (the runner keeps one fallback for older checkouts), the runner is tested against the real modules, the misleading name and stale text are corrected, the three compact files are formatted with unchanged syntax trees, defects D1 and D2 are fixed with tests that were red first, and no existing test line changed.
+- **Evidence**: `goal-gate check gate-r5.json` exits 0 in the `r5-plugin` worktree (`node --test test/structure-plugin.test.js` red at the start, green at the end; `node --test` green; `node scripts/check.js` green; `test/**` and `integrations/dsh-video/test/**` protected). KitChecks passes. All 7 CI jobs green on the PR head and on `main`.
+- **Scope**: the files in [plan.md](plan.md). Unchanged: every sentence and outcome word a user sees, the plugin's ids, names, keys and paths, Auto, the user's installed app and data.
+- **Stop and report**: a change that alters a pinned sentence or outcome; the gate answering "needs a human"; the same failure surviving two different fixes.
+
+## Gates
+
+| Gate | Status | Evidence |
+|---|---|---|
+| Scout | done | facts below |
+| Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
+| S1 verify | open | |
+| S3 verify | open | |
+| S2 verify | open | |
+| S4 verify | open | |
+| Gate check, KitChecks | open | |
+| Reviews | open | |
+| PR, CI, merge | open | |
+
+Next step: dispatch S1 and S3.
+
+## Rulings
+
+- Ruling: D3 (the plugin's home folder takes HOME before USERPROFILE, the gateway the other way round on Windows) is recorded, not changed — a behaviour change for users whose HOME is set on Windows; S3 pins today's order.
+- Ruling: D4 (after a Foreplay approval, a runner refusal before the research command runs still says credits may have been consumed) stays — it errs on the safe side.
+- Ruling: D5 (the Krea helper's code is matched on its exact stderr, so a Node warning turns it into "unknown") stays — safe direction; S1 keeps the match exact.
+- Ruling: Auto files are not formatted in this release (decision 0014, ledger 0023).
+
+## Scout facts (read at `b52aee4`)
+
+- Sentence matching: `runner.cjs` L133–137 (quote), L149–151 (submit), L157–158 (status); `src/video/picker/child.js` L87–96 (table) used at L109; `lib/submit.js` L202 (`Object.values(MESSAGES).includes(error?.message)`); `src/video/workspace.js` L65 turns the helper's codes back into sentences.
+- Producers (plain `Error(sentence)`, no code): `catalog.js` L135, 140, 160, 161, 218; `settings.js` L57, 78, 90; `command.js` L115, 155, 156; `transport.js` L67, 69, 72; `keys.js` L59, 212, 214; `krea-preset.js` L72; `workspace.js` L27, 57. Helper codes: `bin/dshproxy-krea.js` L9.
+- Pinned sentences: `test/video-picker-child.test.js` L228–245 (real modules), 272–274 (unknown), 291–300 (near-misses), 361–365, 414, 447, 532–534; plugin tests use stub copies (`integrations/dsh-video/testing/support.mjs` L99–134; `submit.test.mjs` L136, 252–253, 320–323, 581–583; `dsh-video.test.mjs` L274–276).
+- Must not change: package `@local/dshproxy-video`, entry id `dshproxy-video` (`src/dsh/bundle.js` L21–22, `test/dsh-bundle.test.js`), the folder, tool names (`video_options`, `video_quote`, `video_submit`, `video_status`, `foreplay_search`, `foreplay_boards`), adapter ids (`antigravity-cli`, `dshproxy-auto`), command `antigravity-setup`, question ids, config keys (`root`, `node`, `home`, `timeoutMs`, `foreplayEnabled`, `autoEnabled`; unknown keys throw), the `./auto-native` export, the path `lib/foreplay-policy.js` (imported by `runner.cjs` L193), the runner's code set (`lib/bridge.js` L11–15).
+- `foreplayHome` (`lib/foreplay-policy.js` L9–11): DSHPROXY_HOME, else HOME, else USERPROFILE, else `os.homedir()`, plus `.dshproxy`; used at `index.js` L17, 37, 76, 79.
+- No formatter in the repository; Node's parser is reachable through `node --expose-internals` (`internal/deps/acorn/acorn/dist/acorn`, acorn 8.17.0 on Node 24.19.0).
