@@ -2,13 +2,13 @@
 
 Requested 2026-11-22: review size, design and responsiveness of the DSHProxy desktop app; everything centered; usable on 13, 14, 15, 16, 17, 24, 27, 34 and 49 inch monitors. Base `3f6eb33`, worktree `video-routing`. The running app is not replaced without the user's approval.
 
-## Review evidence (build `3f6eb33`, preview mode, captures in `review/`)
+## Review evidence (build `3f6eb33`, preview mode, captures in `review/`, removed on 30 Nov 2026; in the git history)
 
 Layout depends on effective resolution (pixels divided by Windows scaling), not on inches. Window sizes used below are the working areas of common setups.
 
-1. Wide screens: nothing is centered and nothing has a maximum width. At 3440x1392 the title is at the far left, Start/Stop at the far right, lists span the full width with their columns in the left 600 px, account cards stop at about 1630 px and stay left (`review/chat-accounts-3440x1392.png`, `review/video-models-3440x1392.png`).
+1. Wide screens: nothing is centered and nothing has a maximum width. At 3440x1392 the title is at the far left, Start/Stop at the far right, lists span the full width with their columns in the left 600 px, account cards stop at about 1630 px and stay left (`review/chat-accounts-3440x1392.png`, `review/video-models-3440x1392.png`; removed on 30 Nov 2026; in the git history).
 2. Start size is fixed at 1000x760 on every screen. A 13 or 14 inch 1080p laptop at 150% has a working area of about 1280x672, so the window opens taller than the screen.
-3. Short screens: header, workspace bar, section strip, note, button row and footer take about 400 px. At 1366x728 two account cards fit (`review/chat-accounts-1366x728.png`).
+3. Short screens: header, workspace bar, section strip, note, button row and footer take about 400 px. At 1366x728 two account cards fit (`review/chat-accounts-1366x728.png`; removed on 30 Nov 2026; in the git history).
 4. List columns have fixed pixel widths and do not follow the list width.
 5. The process is DPI-unaware (measured: awareness 0). On a scaled display Windows stretches the window as a bitmap, so text is soft on most 13 to 16 inch laptops. Not fixed in this change: see Non-goals.
 

@@ -18,11 +18,11 @@
 | S5 verify | done | pure move: the pinning test passed 11/11 before and after; 172 pass 0 fail 1 skipped |
 | S2 verify | done | lead reran: 3 of 5 new tests red on the base (D2, D3, D4; D1 already closed by S1 and pinned at daemon level), 159 pass 0 fail after; `daemon.js` 666 → 484 lines |
 | S4 verify | done | pure move: 135 pass 0 fail (CLI, daemon, video command, self-update command, Antigravity desktop, core writers, structure); `cli.js` 773 → 469 lines; the kit's `status --json` carries `display` |
-| Gate check, KitChecks | open | |
+| Gate check, KitChecks | merged | on `main` at `80af96d` (recorded 30 Nov 2026 by R7) |
 | Reviews | done; FIX1 closed F1, F2 with tests red on the previous sources (F3 dropped, F4 nothing to do) | (a) other model family, diff only (`gemini-4-carbon-high`): 1 major, 1 minor, neither holds (the discovery read already catches a bad file and the old code had no `try` either; `path` is the Windows one on Windows); (b) fresh-context **self-review** that ran the CLI old vs new (byte-identical) and built and loaded the kit: 0 blocker, 0 major, minors. The lead tightened the structural test; the rest in [briefs/FIX1.md](briefs/FIX1.md) |
-| PR, CI, merge | open | |
+| PR, CI, merge | merged | on `main` at `80af96d` (recorded 30 Nov 2026 by R7) |
 
-Next step: PR, CI, fast-forward `main`.
+Next step: none; R4 is merged into `main` (`80af96d`).
 
 ## Slices
 

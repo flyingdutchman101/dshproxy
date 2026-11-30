@@ -1,6 +1,6 @@
 # Auto routing — local handoff
 
-Approved: six four-model ladders; optional Auto and short receipt. The synthetic example task/outage controls are not production settings. Desktop/mobile screenshots inspected; preview exercised with keyboard and simulated fallback/exhaustion. No live model call, install, deployment, push, settings or credential change.
+Approved: six four-model ladders; optional Auto and short receipt. The synthetic example task/outage controls are not production settings. Desktop/mobile screenshots inspected (`desktop.png`, `mobile.png`, removed on 30 Nov 2026; in the git history); preview exercised with keyboard and simulated fallback/exhaustion. No live model call, install, deployment, push, settings or credential change.
 
 Implemented: exact eligibility and family-aware review, bounded nonrecursive planning, first-pass direct-human intent hint, conditional adapter registration, fake-native-host dispatch with per-attempt authorization and bounded pre-start failover. A transport error does not trigger quality escalation. The legacy gateway now counts only real HTTP 429s on three distinct models in the same account within 45 seconds.
 

@@ -17,12 +17,12 @@
 | S2 verify (CI only) | done | Windows CI probe (draft PR #13, run 46392383593): the C# compiles and the three win32 contract tests pass; only the structural test was red (Swift, S3's); `6dd0395` |
 | S3 verify | done | KitChecks 49 → 52 passed (8 red with the reader stubbed out), app builds, structural test clean for `app-macos/`; `72e32f9` |
 | Gate check, KitChecks, app build | done before FIX1; rerun after | gate pass 30 Nov 10:47; KitChecks 52/52; app builds |
-| Reviews | fix round 1 | (a) other model family, diff only (`gemini-4-carbon-high`): 2 major (README V3 not yet done; Windows voice list ignores `supported`), 4 minor; (b) fresh-context **self-review** that ran KitChecks: 0 blocker, 0 major, 8 minor. The lead tightened the structural test (contract labels and sentences, ID prefixes) and did README V3; the rest in [briefs/FIX1.md](briefs/FIX1.md) |
-| PR, CI, merge | open | |
+| Reviews | fix round 1, merged with `b52aee4` (recorded 30 Nov 2026 by R7) | (a) other model family, diff only (`gemini-4-carbon-high`): 2 major (README V3 not yet done; Windows voice list ignores `supported`), 4 minor; (b) fresh-context **self-review** that ran KitChecks: 0 blocker, 0 major, 8 minor. The lead tightened the structural test (contract labels and sentences, ID prefixes) and did README V3; the rest in [briefs/FIX1.md](briefs/FIX1.md) |
+| PR, CI, merge | merged | on `main` at `b52aee4` (recorded 30 Nov 2026 by R7) |
 
-Lead to-do at integration: add `app/DisplayContract.cs` to `TRACKED` in `scripts/package-windows.py` (beside `app/WindowsApiCatalog.cs`), or the Windows kit does not compile.
+Lead to-do at integration (done; it is in the list on `main`): add `app/DisplayContract.cs` to `TRACKED` in `scripts/package-windows.py` (beside `app/WindowsApiCatalog.cs`), or the Windows kit does not compile.
 
-Next step: collect S2 (Windows, worktree `r3-s2-windows`) and S3 (macOS, worktree `r3-s3-mac`); push S2 early for Windows CI.
+Next step: none; R3 is merged into `main` (`b52aee4`).
 
 ## Slices
 

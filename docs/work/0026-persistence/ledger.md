@@ -22,9 +22,9 @@ Gate armed 30 Nov 00:40 (`gate-r1.json`, kept out of git by `.git/info/exclude`)
 | S4 verify | done | pure move: 163 pass, 0 fail with the change; one new test red on base (the worker did not load the layer yet); `b10465b` |
 | Integration: gate check, KitChecks | done (after FIX1: `check --attempt` passed, attempt 1 of 3; KitChecks 49 passed); earlier: 30 Nov 01:27: gate `pass: 3 check(s) green, protected files intact`; KitChecks 49 passed |
 | Independent review | done; findings fixed in FIX1 (lead reran: 17 new tests red on the previous sources; [reports/FIX1.md](reports/FIX1.md)) | (a) other model family, diff only: `gemini-4-carbon-high` via the reviewer lane, [reports/review-cross-family.txt](reports/review-cross-family.txt) (its "no tests" finding came from an empty test list in my packet, not from the branch); (b) fresh-context **self-review** that ran code: 0 blocker, 1 major (a Windows path in a new test), minors. Accepted findings: [briefs/FIX1.md](briefs/FIX1.md) |
-| PR, CI on Windows and macOS, merge | open | |
+| PR, CI on Windows and macOS, merge | merged | on `main` at `d849a15` (recorded 30 Nov 2026 by R7) |
 
-Next step: PR, CI on Windows and macOS, fast-forward `main`.
+Next step: none; R1 is merged into `main` (`d849a15`).
 
 ## Slices
 

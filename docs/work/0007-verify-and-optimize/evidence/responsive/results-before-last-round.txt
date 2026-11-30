@@ -1,5 +1,5 @@
 Layout check of the final build (app/DSHProxyApp.cs sha256 A2DAEC76C0D9BD01, app/Skin.cs A69ECACD31419924), 22 Nov 2026.
-Program: ../app-status-and-memory/harness/LayoutCheck.cs, run by layout.ps1. One line per capture with its seven program checks, then what failed in it.
+Program: ../app-status-and-memory/harness/LayoutCheck.cs, run by layout.ps1 (the harness/ folder was removed on 30 Nov 2026; in the git history). One line per capture with its seven program checks, then what failed in it.
 Lines starting with 'look:' are notes, not failures. 'The picture changed while it was taken' means two pictures 120 ms apart differed; the saved one is the first that was the same twice.
 
 start size on a 1920x1080 working area: 1280x880; on a 1280x672 working area: 1177x618

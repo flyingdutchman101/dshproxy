@@ -323,6 +323,14 @@ npm run check
 
 On macOS the tests use throwaway keychain files and never your login Keychain. The tests that lock a keychain make macOS show a password dialog, so they run only on CI or with `DSHPROXY_TEST_LOCKED_KEYCHAIN=1`. `node scripts/start-stop-check.js` downloads the backend, starts and stops it in a throwaway folder.
 
+The Mac app's non-UI part (`DSHProxyKit`) has its own checks, run on macOS with the Command Line Tools (no Xcode):
+
+```sh
+swift run --package-path app-macos KitChecks
+```
+
+It prints one line per check and exits 0 when all pass. CI runs it on every macOS job. See [app-macos/KIT.md](app-macos/KIT.md).
+
 ## Video routing (CLI)
 
 From a source checkout, `node bin/dshproxy.js video help` works without starting the gateway. `video list` shows the supported model names. `video quote wan-3.0` prints a dated offline estimate for a five-second, native 720p, 16:9 text-only clip; H3 uses 768p. You can specify the route, for example `video quote minimax-h3 callirra`. Callirra's dollars are a **full-utilization subscription equivalent**, not a purchase or a cash rate. These API-route quotes never contact a provider.
@@ -364,7 +372,7 @@ CLI equivalents: `dshproxy research search --query "running shoes" --confirm-cre
 Compared with VeryCuteDroidProxy, DSHProxy leaves these out:
 
 - Factory Droid model sync, Factory modes and the Workstream manager
-- A window, tray icon or installer
+- An installer: the desktop apps (a window and a tray or menu-bar icon, see [Windows app](#windows-app) and [macOS](#macos)) are built from a checkout or come in a ZIP kit that you extract; neither is signed with a developer certificate
 - Auto routing by task type, and routing by remaining quota or weekly pace
 - Routing that uses the remaining limits (limits are shown, not yet used to pick a model)
 - Voice generation and video generation through chat lanes

@@ -1,4 +1,4 @@
-Pictures of the last round compared pixel for pixel (harness/compare.ps1). The build stamp and the gateway address in the pictures are the same in all sets.
+Pictures of the last round compared pixel for pixel (harness/compare.ps1; the harness/ folder was removed on 30 Nov 2026; in the git history). The build stamp and the gateway address in the pictures are the same in all sets.
 
 1. The same check program on the sources before this round and on the final sources (two runs, one after the other):
 pictures compared: 231; the same pixel for pixel: 220; different: 11; only in the first set: 0; only in the second: 0
@@ -194,7 +194,7 @@ video-models-860x600.png : 34665 of 516000 pixels differ, in x 8..851, y 31..591
    stretched from the size before, and a timer is meant to draw it again at the new size. It does not: the stretched one already has the new size,
    which is the timer's test for 'nothing to do' (Backdrop.Schedule in app/Skin.cs, in the code since e44910b). The backdrop of a window that has been
    resized is therefore a copy stretched once per size it was painted at, and which sizes it was painted at on the way depends on timing.
-   Not changed in this round. harness/backdrop-probe.ps1, on a form that is never shown:
+   Not changed in this round. harness/backdrop-probe.ps1 (the harness/ folder was removed on 30 Nov 2026; in the git history), on a form that is never shown:
      at 800x600, first use: against a fresh drawing at that size: 0 of 53868 sampled pixels differ
      resized to 1000x700 and asked for once: a redraw is pending: True
      1.5 s later: a redraw is pending: False

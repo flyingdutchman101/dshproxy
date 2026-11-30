@@ -2,7 +2,7 @@
 // through GatewayProcess, the status through StatusProbe and `status --json`, the control API through
 // ControlClient, the CLI through CommandRunner (keys on standard input only). Behaviour and texts follow the
 // Windows app (docs/work/0014-macos-port/research/app-inventory.md); the prototype's accepted differences
-// (prototype-native/README.md) are kept. In render mode (`kit == nil`) nothing is started or called.
+// (prototype-native/README.md, removed on 30 Nov 2026 and in the git history) are kept. In render mode (`kit == nil`) nothing is started or called.
 
 import AppKit
 import DSHProxyKit

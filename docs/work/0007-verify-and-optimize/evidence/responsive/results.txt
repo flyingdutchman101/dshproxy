@@ -1,5 +1,5 @@
 Layout check of the final sources (app/DSHProxyApp.cs sha256 06F82B14EB7F0FDE, app/Skin.cs E048B035482B79E5, build stamp "2026-11-22 11:24 664530e"), 22 Nov 2026.
-Program: ../app-status-and-memory/harness/LayoutCheck.cs, run by layout.ps1. All 231 pictures in this folder are from this one run.
+Program: ../app-status-and-memory/harness/LayoutCheck.cs, run by layout.ps1 (the harness/ folder was removed on 30 Nov 2026; in the git history). All 231 pictures in this folder are from this one run.
 One line per capture with its seven program checks, then what failed in it. Lines starting with 'look:' are notes, not failures.
 The other text files here are about earlier sets of pictures, which these replace.
 

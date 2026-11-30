@@ -73,7 +73,7 @@ Also checked there: one answer slower than 2 seconds does not flip the display; 
 
 File: `follow-and-restart-check.txt`, part B (46 checks, all pass). The window started the real daemon of this worktree through a stand-in command line, with the daemon's backend replaced by a local server, as `test/daemon.test.js` does. Requests were held open at that server to have something in flight.
 
-- One request in flight: the question says the restart waits; Yes opens the waiting dialog (`restart-wait-2.png`); `stop --when-idle --wait 300` is run; the gateway keeps serving (a second request was accepted and the dialog went to "2 requests"); when the requests finished, the old gateway process ended by itself with exit code 0, both requests completed with HTTP 200, and the window started a new gateway.
+- One request in flight: the question says the restart waits; Yes opens the waiting dialog (`restart-wait-2.png`, removed on 30 Nov 2026; in the git history); `stop --when-idle --wait 300` is run; the gateway keeps serving (a second request was accepted and the dialog went to "2 requests"); when the requests finished, the old gateway process ended by itself with exit code 0, both requests completed with HTTP 200, and the window started a new gateway.
 - Nothing in flight: the question and the restart are as before, no stop command is run.
 - Cancel: the command is ended, the gateway logs "the caller went away; the gateway keeps running", same process, request not cut.
 - Wait runs out (the stand-in command line shortened the wait to 2 seconds; exit code 2): the message says requests are still running, nothing was restarted, the key change is used after the next restart.
@@ -89,7 +89,7 @@ File: `follow-and-restart-check.txt`, part B (46 checks, all pass). The window s
 
 ## Review fixes (four findings, 22 Nov)
 
-Source: `app/DSHProxyApp.cs`, sha256 `71EDDCC2A7FE2A55` (before: `6090543000271949`), +186 −32. The check programs of the earlier rounds were gone, so they were written again; they are in `harness/`. Their lines and counts differ from the earlier SeamCheck (26), CredCheck (87) and six-tab script.
+Source: `app/DSHProxyApp.cs`, sha256 `71EDDCC2A7FE2A55` (before: `6090543000271949`), +186 −32. The check programs of the earlier rounds were gone, so they were written again; they were in `harness/` (removed on 30 Nov 2026; in the git history). Their lines and counts differ from the earlier SeamCheck (26), CredCheck (87) and six-tab script.
 
 ### 1. A gateway that stops after the window was told it had not
 
@@ -97,7 +97,7 @@ Files: `review-fixes-scenarios-before.txt` (source before the change: 20 FAIL), 
 
 Rule now in the product: after this window has asked its gateway to stop when idle, every outcome except "stopped" leaves a watch on that process for 30 seconds. If the process ends in that time, the gateway is started again once and the log says "The gateway had already begun to stop; it was started again." Stop, Quit and any start from the window end the watch.
 
-The timed scenarios use a stand-in gateway (`harness/bin/fakegw.js`) whose end can be set to the millisecond, and a stand-in for `stop --when-idle` that hangs, says "the connection was lost" (exit 1) or says one request is in flight (exit 2). The real command was not used for these, because the moment cannot be hit on purpose with it.
+The timed scenarios use a stand-in gateway (`harness/bin/fakegw.js`, removed on 30 Nov 2026; in the git history) whose end can be set to the millisecond, and a stand-in for `stop --when-idle` that hangs, says "the connection was lost" (exit 1) or says one request is in flight (exit 2). The real command was not used for these, because the moment cannot be hit on purpose with it.
 
 | Scenario | Before | After |
 |---|---|---|
@@ -136,7 +136,7 @@ A gateway that has not answered once since it was started is not asked about: it
 
 - `app\build.ps1`: exit 0. `node scripts/check.js`: 69 files OK.
 - `review-fixes-reruns.txt`: seam 25 ok, cred 43 ok, six sections 8 ok (0 differing pixels of 1,126,400 on each of the six after Chat, Video, Chat), follow 11 ok.
-- `review-fixes-process-count.txt`: two runs of 5 minutes visible and 5 minutes hidden. Hidden: 0 processes started in both. Visible: 16 in both, not 20. That is four full statuses of four processes; they were 59.9 to 63.0 s apart, so the fifth fell just after the 5 minutes. The earlier run measured 20 in its first 5 minutes and 16 in others (for example second 120 to 420 of `poll-10min-visible-5min-hidden-after.txt`: 17 to 33). The pacing code was not touched. Both files end in one FAIL line that is a mistake of the check program, not of the app: the first expected 20 or 24, the second counted the 1.2 s between the two full statuses before the 5 minutes as a gap. The corrected check in `harness/FixCheck.cs` was compiled but not run again.
+- `review-fixes-process-count.txt`: two runs of 5 minutes visible and 5 minutes hidden. Hidden: 0 processes started in both. Visible: 16 in both, not 20. That is four full statuses of four processes; they were 59.9 to 63.0 s apart, so the fifth fell just after the 5 minutes. The earlier run measured 20 in its first 5 minutes and 16 in others (for example second 120 to 420 of `poll-10min-visible-5min-hidden-after.txt`: 17 to 33). The pacing code was not touched. Both files end in one FAIL line that is a mistake of the check program, not of the app: the first expected 20 or 24, the second counted the 1.2 s between the two full statuses before the 5 minutes as a gap. The corrected check in `harness/FixCheck.cs` (removed on 30 Nov 2026; in the git history) was compiled but not run again.
 
 ### Runs that failed on the way
 
@@ -153,7 +153,7 @@ A gateway that has not answered once since it was started is not asked about: it
 
 ## Last batch: gateway states, layout at every size, model ticks (22 Nov)
 
-Source: `app/DSHProxyApp.cs` sha256 `A2DAEC76C0D9BD01` (before: `71EDDCC2A7FE2A55`), `app/Skin.cs` `A69ECACD31419924` (before: `DB0CA718E57BA958`). Diff of this batch alone: `.tmp/desktop-ui-0007-final.diff`. Check programs: `harness/` (`build.ps1` builds one, `run.ps1` runs one, `layout.ps1` builds and runs the layout check).
+Source: `app/DSHProxyApp.cs` sha256 `A2DAEC76C0D9BD01` (before: `71EDDCC2A7FE2A55`), `app/Skin.cs` `A69ECACD31419924` (before: `DB0CA718E57BA958`). Diff of this batch alone: `.tmp/desktop-ui-0007-final.diff`. Check programs: `harness/`, removed on 30 Nov 2026; in the git history (`build.ps1` builds one, `run.ps1` runs one, `layout.ps1` builds and runs the layout check).
 
 ### A. What the header says about the gateway
 
@@ -257,7 +257,7 @@ What was wrong: after a resize the window showed its old backdrop stretched to t
 
 What changed: the app remembers which windows hold a bridge. When the timer fires, a bridge is replaced by a backdrop drawn at the real size, the old bitmap is disposed, and the timer is disposed. Every step of a resize starts the 160 ms again, so nothing is drawn while the window moves. For a window that is hidden or minimised when the timer fires nothing is drawn; the redraw is asked for again when that window is next painted while it can be seen.
 
-Check program: `harness/BackdropCheck.cs` (run by `backdrop.ps1`), on the app's real window as a preview, off screen and never activated.
+Check program: `harness/BackdropCheck.cs` (run by `backdrop.ps1`; removed on 30 Nov 2026; in the git history), on the app's real window as a preview, off screen and never activated.
 
 - `backdrop-sizes-before.txt` (15 FAIL) and `backdrop-sizes-after.txt` (19 ok). 860x600, 1280x880, 3440x1392 and 5120x1392, each from each of the others, twelve steps: before, 10,197 to 283,388 pixels differ from a backdrop drawn at that size and nothing was drawn; after, 0 pixels differ and it was drawn once at each. 40 steps 15 ms apart: drawn 0 times while moving, once when it had come to rest. Resized and hidden, or minimised, within the 160 ms: drawn 0 times in 1.5 s, no timer left; shown again: drawn once, 0 pixels differ.
 - `backdrop-300-resizes-after.txt`: GDI objects 44 before and after, USER objects 118 before and after, private bytes 100.3 MB before and 101.9 MB after (102.6 before a collection), one backdrop kept, no redraw waiting. Before the change (`backdrop-300-resizes-before.txt`): 44 and 44, 100.1 and 103.0 MB.

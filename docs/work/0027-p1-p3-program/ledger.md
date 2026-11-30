@@ -18,21 +18,21 @@ That each structural test is a good definition of its release. That is decided w
 
 - Push, PR and merge when all 7 checks are green, for every release. The installed app only when asked.
 - The `win` branch's work was rebased and merged through CI first (PR #10, `adf7d2d`).
-- R7 may delete the old screenshots, the superseded Swift prototype and the fake-gateway harness from `docs/work`.
+- R7 may delete the old screenshots, the superseded Swift prototype and the fake-gateway harness from `docs/work`. (Done in R7 on 30 Nov 2026; they are in the git history.)
 
 ## Releases
 
 | # | Release | Roadmap | Structural test | Folder | State |
 |---|---|---|---|---|---|
-| R1 | One atomic write layer | P1-5 | `structure-persistence` | `0026-persistence` | gate passed, reviews done, in CI |
-| R2 | Shared picker primitives | P1-6 | `structure-pickers` | `0028-picker-primitives` (branch `r2-pickers`) | scouted, spec written, gate armed, S0 (pins) running |
-| R3 | Catalog and display metadata as Node JSON contracts | P1-7 | `structure-contracts` | | open |
-| R4 | Core Node modules split; provider and platform registries | P2-8 | `structure-modules` | | open |
-| R5 | Harness plugin: scope, error codes, formatting | P2-9 | `structure-plugin` | | open |
-| R6 | Desktop apps split; native leaks | P2-10 | `structure-desktop` | | open |
-| R7 | Packaging manifest, Swift test target, icon, docs prune | P3-11, P3-12 | `structure-packaging` | | open |
+| R1 | One atomic write layer | P1-5 | `structure-persistence` | `0026-persistence` | merged, `d849a15` |
+| R2 | Shared picker primitives | P1-6 | `structure-pickers` | `0028-picker-primitives` | merged, `df50bf2` |
+| R3 | Catalog and display metadata as Node JSON contracts | P1-7 | `structure-contracts` | `0029-display-contracts` | merged, `b52aee4` |
+| R4 | Core Node modules split; provider and platform registries | P2-8 | `structure-modules` | `0030-core-modules` | merged, `80af96d` |
+| R5 | Harness plugin: scope, error codes, formatting | P2-9 | `structure-plugin` | `0031-plugin-cleanup` | merged, `57d50bf` |
+| R6 | Desktop apps split; native leaks | P2-10 | `structure-desktop` | `0032-desktop-split` (branch `r6-desktop`) | in progress |
+| R7 | Packaging manifest, Swift test target, icon, docs prune | P3-11, P3-12 | `structure-packaging` | `0033-packaging` (branch `r7-packaging`) | in progress |
 
-Next step: merge R1 when CI is green; R2: collect S0, then S1, S2, S3 one after another; scout R3 meanwhile.
+Next step: finish R6 and R7 (R1–R5 are merged into `main`; state recorded 30 Nov 2026 by R7).
 
 ## Rulings
 
