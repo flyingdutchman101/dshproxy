@@ -27,6 +27,8 @@ Next step: dispatch S1.
 
 ## Rulings
 
+- Ruling (30 Nov 10:20, raised by S1): the video metadata goes into `status --json` as `display.video`, not into `video settings` — because a frozen test compares the whole `video settings` answer — cost if wrong: none for the apps, which read `status --json` anyway; moving it later is one line plus that test.
+
 - Ruling: the contract rides on `status --json`, `video settings` and `voice list`, all answered by the checkout's CLI — because the app and the checkout are always the same version (the updater builds one from the other; a release kit carries both), while a control route is answered by a daemon that may still be the old one until it restarts.
 - Ruling: thresholds are "strictly below 30 and 10" — because the note on both pages says "below", and macOS and its checks already do that; Windows changes at exactly 30.0 % and 10.0 %.
 - Ruling: the API catalog shows Node's provider labels — because the same app already shows them on its API keys page.
