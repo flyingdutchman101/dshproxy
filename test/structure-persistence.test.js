@@ -79,3 +79,32 @@ test("no require cycle under src/", () => {
   for (const file of graph.keys()) walk(file, []);
   assert.deepEqual(cycles, []);
 });
+
+// Rule A, tightened after review: the call can also be reached without a dot
+// before it (`const { renameSync } = require("fs")`, `fs["renameSync"]`). So
+// outside src/filelock.js and the files that hold the listed moves, the names
+// themselves do not appear in code at all.
+test("outside src/filelock.js and the listed moves, no source under src/ names rename or renameSync", () => {
+  const named = [];
+  for (const file of sources()) {
+    const name = relative(file);
+    if (name === "src/filelock.js" || MOVES[name]) continue;
+    const lines = code(fs.readFileSync(file, "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
+    lines.forEach((line, index) => {
+      if (/\brename(Sync)?\b/.test(line)) named.push(`${name}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(named, [], "write through src/filelock.js instead");
+});
+
+// In the files that hold the listed moves, each rename is one of those moves:
+// the count is exact, so a move cannot be swapped for a file replace unnoticed
+// without this list being changed in the same commit, where a reviewer sees it.
+test("the files that move things hold exactly the listed number of renames", () => {
+  const counts = {};
+  for (const name of Object.keys(MOVES)) {
+    const lines = code(fs.readFileSync(path.join(SRC, "..", name), "utf8")).map((line) => line.replace(/\s\/\/ .*$/, ""));
+    counts[name] = lines.filter((line) => /\brename(Sync)?\b/.test(line)).length;
+  }
+  assert.deepEqual(counts, MOVES);
+});
