@@ -49,6 +49,6 @@ test("only the three runners take the raw spawn, and nothing reaches below Node'
       if (lines.some((line) => /process\.binding|_process['"`]\s*\)|['"`]child['"`]\s*\+/.test(line))) below.push(name);
     }
   }
-  assert.deepEqual(takers.sort(), ["src/provider-picker/foreplay-child.js", "src/video/workspace.js"]);
+  assert.deepEqual(takers.sort(), ["src/provider-picker/foreplay-child.js", "src/video/picker/child.js", "src/video/workspace.js"]);
   assert.deepEqual(below, []);
 });
