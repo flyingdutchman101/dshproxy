@@ -17,7 +17,7 @@
 | S3 verify | done | lead reran: the D5 test red on the base (bare `powershell.exe` three times), 199 pass 0 fail 4 skipped after; `8c10941` |
 | S5 verify | done | pure move: the pinning test passed 11/11 before and after; 172 pass 0 fail 1 skipped |
 | S2 verify | done | lead reran: 3 of 5 new tests red on the base (D2, D3, D4; D1 already closed by S1 and pinned at daemon level), 159 pass 0 fail after; `daemon.js` 666 → 484 lines |
-| S4 verify | open | |
+| S4 verify | done | pure move: 135 pass 0 fail (CLI, daemon, video command, self-update command, Antigravity desktop, core writers, structure); `cli.js` 773 → 469 lines; the kit's `status --json` carries `display` |
 | Gate check, KitChecks | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
@@ -27,6 +27,8 @@ Next step: S4 (CLI split) on this worktree, rebased onto `main` (`b52aee4`, R3 m
 ## Slices
 
 ## Rulings
+
+- Gate (30 Nov 11:24): `gate-r4` answered "needs a human" for one finding only: the `test/p1-async-worker.test.js` fixture line the user approved at 11:07 (above). All its checks were green. Following the gate's rule (an agreed change of an existing test belongs in a new contract), `gate-r4b.json` was armed on the tree with that change; it protects every test from there on. The structural test's red start is recorded in `gate-r4`'s baseline (30 Nov 10:58: structure red, suite red, syntax green).
 
 - Ruling (S5): differences between modules kept as they were, not decided: Kimi model owners (`models.js` accepts moonshot|kimi, `trial.js` only moonshot), CLI aliases accepted by the CLI but not by the browser sign-in, provider order differs between login/trial and accounts.
 - Ruling (S5): `daemon.js`'s literal "antigravity" and `catalog.js`'s per-model account stay — outside this release's criteria.
