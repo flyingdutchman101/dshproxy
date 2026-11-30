@@ -13,14 +13,14 @@
 |---|---|---|
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
-| S1 verify (move script, Windows CI) | move script: only moves (413 chunks, 6 → 26 files); Windows CI: draft PR #16 | |
+| S1 verify (move script, Windows CI) | done | move script: only moves (413 chunks, 6 → 26 files); Windows CI run 46406219346 (draft PR #16): the app builds, 1712 tests, the only 3 failures are the structural rules left for S2 |
 | S2 verify (Windows CI) | open | |
 | S3 verify | done | not reproduced; no change; KitChecks 53/53, app builds |
 | Gate check, KitChecks, app build | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
 
-Next step: dispatch S1 and S3.
+Next step: S2 (leaks, tree kill), proven in Windows CI.
 
 ## Rulings
 
