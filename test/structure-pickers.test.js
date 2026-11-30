@@ -20,7 +20,9 @@ function sources(dir) {
     return /\.(c|m)?js$/.test(entry.name) ? [full] : [];
   });
 }
-const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((line) => line.replace(/^\s*\/\/.*$/, "").replace(/\s\/\/ .*$/, ""));
+// Carriage returns go first: on a Windows checkout a comment line ends in one,
+// and would otherwise not be recognised as a comment.
+const code = (text) => text.replace(/\r/g, "").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").map((line) => line.replace(/^\s*\/\/.*$/, "").replace(/\s\/\/ .*$/, ""));
 
 test("the paid-call code starts child processes through one module", () => {
   const users = [];
