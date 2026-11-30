@@ -3,7 +3,7 @@
 ## Completion contract
 
 - **Outcome**: on `main`, one manifest decides what ships and a test catches a missing file, the sign-in icon ships, the icon notes are true, KitChecks is split and documented, the approved stale material is deleted and the docs stop contradicting the code; no existing test line changed.
-- **Evidence**: `goal-gate check gate-r7.json` exits 0 in the `r7-packaging` worktree (`node --test test/structure-packaging.test.js` red at the start, green at the end; `node --test` green; `node scripts/check.js` green; `test/**` and `integrations/dsh-video/test/**` protected). The kits compared before and after (only K1 differs). KitChecks passes with 54 checks; `app-macos/build.sh` builds. All 7 CI jobs green on the PR head and on `main`.
+- **Evidence**: `goal-gate check gate-r7.json` exits 0 in the `r7-packaging` worktree (`node --test test/structure-packaging.test.js` red at the start, green at the end; `node --test` green; `node scripts/check.js` green; `test/**` and `integrations/dsh-video/test/**` protected). The kits compared before and after (only K1 differs). KitChecks passes with 53 checks; `app-macos/build.sh` builds. All 7 CI jobs green on the PR head and on `main`.
 - **Scope**: the files in [plan.md](plan.md). Unchanged: what the apps and the gateway do; the user's installed app and data.
 - **Stop and report**: a kit that differs beyond K1; the gate answering "needs a human"; the same failure surviving two different fixes.
 
@@ -13,15 +13,15 @@
 |---|---|---|
 | Scout | done | [scout.md](scout.md) |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
-| S2 verify | open | |
-| S3 verify | open | |
-| S4 verify | open | |
+| S2 verify | done | 95 files deleted (about 5.6 MB, in history), references reworded; the third structural rule went from 7 findings to the icon note only; KitChecks 53/53 |
+| S3 verify | done (lead) | NOTICE.md tells how the icons are made; `AppIconArt` removed (unused); the app builds; KitChecks 53/53 |
+| S4 verify | done | the same 53 checks before and after (the scout's 54 counted the function definition); `KitChecks IdleStop` runs 4; the app builds |
 | S1 verify | open | |
 | Gate check, KitChecks, app build, kit comparison | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
 
-Next step: dispatch S2, S3, S4 as worker slots free up; S1 after R6's merge.
+Next step: S1 (manifest) after R6's merge.
 
 ## Rulings
 
