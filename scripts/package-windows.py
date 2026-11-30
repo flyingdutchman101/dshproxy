@@ -28,7 +28,7 @@ for subdir, names in {
     'provider-picker/': 'foreplay-child foreplay-tools index settings voice-child voice', 'research/': 'command',
     'self-update/': 'candidate command desktop-host desktop-worker install-worker install result',
     'video/': 'catalog command elevenlabs keys krea-preset settings transport workspace',
-    'video/picker/': 'child classify cli entries flow http index ops settings store stream',
+    'video/picker/': 'child classify cli entries flow http index ops paid-process settings store stream',
     'voice/': 'catalog command io picker transport websocket',
 }.items():
     TRACKED.update('src/'+subdir+name+'.js' for name in names.split())
