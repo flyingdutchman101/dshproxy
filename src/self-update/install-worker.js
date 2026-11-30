@@ -4,6 +4,9 @@ const path = require('node:path');
 const { execFile, spawn } = require('node:child_process');
 const { promisify } = require('node:util');
 const { preflight } = require('./install');
+// Loaded here, when the worker starts, and not where it is first used: by
+// then the checkout this file is in may have been switched to the new revision.
+const { replaceFileAsync } = require('../filelock');
 const exec = promisify(execFile);
 const git = (root, args) => exec('git', ['-C', root, ...args], {timeout: 120000, windowsHide: true, maxBuffer: 4 * 1024 * 1024});
 
@@ -17,9 +20,10 @@ async function runInstall(plan, host) {
   const resultPath = path.join(plan.root, '.git', 'dshproxy-update-result.json');
   const record = async (status, message) => {
     const value = {status, message};
-    const temporary = `${resultPath}.tmp`;
-    await fs.writeFile(temporary, JSON.stringify(value), {mode: 0o600});
-    await fs.rename(temporary, resultPath);
+    // One name for the temporary file, so an update that was ended half way
+    // leaves at most one, and the next update clears it. Only the holder of
+    // the lock below writes here.
+    await replaceFileAsync(resultPath, JSON.stringify(value), {mode: 0o600, temporary: `${resultPath}.tmp`});
     return value;
   };
   try {

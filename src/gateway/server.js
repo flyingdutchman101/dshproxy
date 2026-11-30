@@ -1,12 +1,11 @@
 const { carriesImage } = require("./content");
-const crypto = require("crypto");
-const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
 const zlib = require("zlib");
 const { prepareBody } = require("./request");
 const { needsBody } = require("./failover");
+const { replaceFileAsync } = require("../filelock");
 
 // The HTTP server DeepSeek Harness talks to. It forwards everything to
 // CLIProxyAPI and adds one thing: a request for a lane is tried on each rung
@@ -315,11 +314,11 @@ function createGateway({ upstream, resolve, describe = () => ({}), failover, ses
     const dumpFailure = (code, model, text) => {
       try {
         const file = path.join(os.tmpdir(), "dshproxy-last-failed.json");
-        const temporary = `${file}.${crypto.randomBytes(8).toString("hex")}.tmp`;
         const dump = JSON.stringify({ at: new Date().toISOString(), url: req.url, lane: route.lane, model: parsed.model, served: model || null, code, trace, shape: describeShape(parsed), error: (text || "").slice(0, 2000) }, null, 2);
-        fs.promises.writeFile(temporary, dump, { flag: "wx", mode: 0o600 })
-          .then(() => fs.promises.rename(temporary, file))
-          .catch(() => fs.promises.rm(temporary, { force: true }).catch(() => {}));
+        // Not waited for, and made with calls that do not block. A move that
+        // is refused is not tried again: with another user's file in the way
+        // it never succeeds, and the dump is dropped as said above.
+        replaceFileAsync(file, dump, { mode: 0o600, retry: false }).catch(() => {});
       } catch { /* diagnostics are best effort */ }
     };
     if (!route.ladder.length) {

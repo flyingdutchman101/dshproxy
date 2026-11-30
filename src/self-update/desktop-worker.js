@@ -1,15 +1,19 @@
 'use strict';
 const { createHost } = require('./desktop-host');
 const { runInstall } = require('./install-worker');
+// Loaded when the worker starts, from the installed checkout, as everything
+// else it runs: see the top of desktop-host.js.
+const { replaceFileAsync } = require('../filelock');
 
 async function main(plan) {
   const host = createHost({ platform: plan.platform, guiPid: plan.guiPid });
-  const fs = require('node:fs/promises');
   const path = require('node:path');
   let released = false;
+  // The mailbox is this worker's alone (install.js makes one for each
+  // request), and its answers come one after the other: nobody else writes
+  // `pending`. The desktop reads only `reply`, which appears whole.
   const reply = async value => {
-    await fs.writeFile(path.join(plan.mailbox,'pending'), JSON.stringify(value), {flag:'wx',mode:0o600});
-    await fs.rename(path.join(plan.mailbox,'pending'),path.join(plan.mailbox,'reply'));
+    await replaceFileAsync(path.join(plan.mailbox,'reply'), JSON.stringify(value), {mode:0o600,temporary:path.join(plan.mailbox,'pending')});
     released = true;
   };
   const quit = host.quit;

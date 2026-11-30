@@ -45,7 +45,9 @@ async function save(home, value, expected, signal, assertCurrent) {
   await withLock(file(home), async () => {
     signal?.throwIfAborted();
     if (expected && expected.rev !== generation(home)) throw Object.assign(new Error('Antigravity CLI settings changed. Connect again.'),{code:'SETUP_CHANGED'});
-    await replaceFile(file(home),JSON.stringify({...value,rev})+'\n',{rename:(from,to)=>{ assertCurrent?.(); signal?.throwIfAborted(); fs.renameSync(from,to); }});
+    // Asked again before every attempt to put the file in place, also the
+    // ones made after Windows refused: a setup cancelled meanwhile enables nothing.
+    await replaceFile(file(home),JSON.stringify({...value,rev})+'\n',{beforeRename:()=>{ assertCurrent?.(); signal?.throwIfAborted(); }});
   });
   return {rev};
 }

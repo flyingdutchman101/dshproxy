@@ -5,7 +5,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {execFile} = require('node:child_process');
-const {withLock} = require('../filelock');
+const {withLock,replaceFileAsync} = require('../filelock');
 const resource = 'https://api.krea.ai/mcp';
 const trusted = new Set(['https://api.krea.ai', 'https://krea.ai', 'https://www.krea.ai']);
 function check(ok) { if (!ok) throw Error('KREA_REFUSED'); }
@@ -155,13 +155,10 @@ function sessionStore({dir,lockWaitMs,protect,folderMode=null}) {
     await makeFolder();
     // Written beside the file, flushed to the disk, then put in its place: a
     // reader sees the old sign-in or the new one, and a renewed sign-in that
-    // was reported as saved is on the disk.
-    const temporary=`${file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    try {
-      const h=await fs.open(temporary,'wx',0o600);
-      try{await h.writeFile(packed);await h.sync();}finally{await h.close()}
-      await patiently(()=>fs.rename(temporary,file));
-    } finally {await fs.rm(temporary,{force:true}).catch(()=>{});}
+    // was reported as saved is on the disk. While Windows says another
+    // program has the file open, putting it in place is tried again for a
+    // moment, as `patiently` does for reading and clearing.
+    await replaceFileAsync(file,packed,{mode:0o600,flush:true,retry:true});
   },async load(){const h=await patiently(()=>fs.open(file,'r'));let packed;try{check((await h.stat()).size<=65536);packed=JSON.parse(await h.readFile('utf8'));}finally{await h.close()}
     check(Array.isArray(packed) && packed.length===4 && packed.every(v=>typeof v==='string' && /^[A-Za-z0-9+/]+={0,2}$/.test(v)));
     const [wrapped,iv,tag,data]=packed.map(v=>Buffer.from(v,'base64'));check(iv.length===12 && tag.length===16);
