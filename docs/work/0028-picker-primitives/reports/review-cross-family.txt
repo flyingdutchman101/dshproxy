@@ -1,0 +1,18 @@
+served by: gemini-4-carbon-high
+
+1. **Out-of-scope reverts across 13 non-picker files**
+   - Files & lines: `src/filelock.js` (L88–311), `src/antigravity-cli/provider.js` (L48), `src/app.js` (L68–166), `src/backend/updater.js` (L102–104), `src/cli.js` (L380–381), `src/control.js` (L20–22), `src/default-lanes.js` (deleted), `src/dsh/profile.js` (L147–158), `src/gateway/server.js` (L320–322), `src/krea-helper/oauth.js` (L159–164), `src/limits.js` (L293–474), `src/presets.js` (L5), `src/self-update/desktop-worker.js` (L11–12), `src/self-update/install-worker.js` (L20–22), `src/settings.js` (L201–202), `scripts/package-windows.py` (L25).
+   - Severity: **BLOCKER**
+   - Concrete failing scenario: The branch appears un-rebased or contains accidental reverts of `main` commits outside R2's scope. On Windows, while the desktop app holds `settings.json` or `control.token` open (`EPERM`/`EBUSY`), `settings.save()` or `control.writeToken()` calls bare `fs.renameSync` instead of `replaceFileSync(..., { retry: true })` and crashes immediately instead of retrying; in `src/limits.js`, calling `useReset()` while a concurrent `limits.read()` is in flight allows the stale pre-reset read to overwrite the cleared cache (`generation` counter removed); in `src/desktop-worker.js`, `fs.rename` failing leaves `pending` orphaned permanently blocking future replies; and any existing frozen test importing `replaceFileSync`, `replaceFileAsync`, or `src/default-lanes` fails with `TypeError` / `MODULE_NOT_FOUND`.
+
+2. **Unhandled exception in `forkExchange` when `child.kill()` throws**
+   - File & lines: `src/video/picker/paid-process.js` L237–240 (called via `src/provider-picker/voice.js` L33).
+   - Severity: **MINOR**
+   - Concrete failing scenario: Unlike `exchange` (L111–116), `forkExchange`'s `stop()` does not wrap `child.kill(killSignal)` in `try / catch`. If `forkExchange` runs on an environment/mock where `child.kill('SIGKILL')` throws synchronously (e.g., `ESRCH` or a handle teardown error on `error`/timeout race before `exit` fires), `onAbort` or the `setTimeout` callback throws an uncaught exception on the event loop instead of settling the promise cleanly.
+
+3. **Focus areas check**
+   - (1) Runners (`child.js`, `foreplay-child.js`, `workspace.js`, `voice.js`): modulo Finding 2, environment lists/predicates, timeouts, signals, output caps, sentences, settle-once, and leaving the `submit` child untouched match the old code (plus `DSHPROXY_KEYCHAIN` in D1).
+   - (2) `writeOnce`: bytes, `'wx'` exclusive create, `fsyncSync`, `closeSync` in `finally`, and the three caller conventions (`store.js` false, `child.js` throw, `ops.js` swallow) match.
+   - (3) D2 & D3 in `src/provider-picker/index.js`: live records and `.claimed` markers are never evicted, capacity and query checks (`startsWith('--')`, `/[\x00-\x1f\x7f]/`) run before `fs.writeFileSync`, matching `research/command.js`.
+   - (4) Await points between last check and paid call: no finding (`async` wrappers execute synchronously up to `spawn`/`fork`; `restrictToOwnerOnWindows` remains synchronous).
+   - (5) Spec criteria vs. new test names: **MINOR** — P1 requires `test/structure-pickers.test.js` to pass (mentioned in Rulings as armed in S0), which is absent from the 77 listed `test/p2-*` test names; verify it exists on the branch.

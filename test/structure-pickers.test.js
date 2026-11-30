@@ -34,3 +34,21 @@ test("the paid-call code starts child processes through one module", () => {
   }
   assert.deepEqual(users.sort(), ["src/video/picker/paid-process.js"]);
 });
+
+// Tightened after review: the module also hands out the raw spawn (spawnNow)
+// to the runners that must bind it when they load. Only those may take it, and
+// no paid module reaches the process layer underneath Node's API.
+test("only the three runners take the raw spawn, and nothing reaches below Node's process API", () => {
+  const takers = [];
+  const below = [];
+  for (const folder of PAID) {
+    for (const file of sources(path.join(ROOT, folder))) {
+      const name = path.relative(ROOT, file).split(path.sep).join("/");
+      const lines = code(fs.readFileSync(file, "utf8"));
+      if (name !== "src/video/picker/paid-process.js" && lines.some((line) => /\bspawnNow\b/.test(line))) takers.push(name);
+      if (lines.some((line) => /process\.binding|_process['"`]\s*\)|['"`]child['"`]\s*\+/.test(line))) below.push(name);
+    }
+  }
+  assert.deepEqual(takers.sort(), ["src/provider-picker/foreplay-child.js", "src/video/workspace.js"]);
+  assert.deepEqual(below, []);
+});

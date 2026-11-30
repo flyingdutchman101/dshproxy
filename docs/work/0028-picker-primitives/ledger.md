@@ -18,7 +18,7 @@
 | S2 verify | open | |
 | S3 verify | open | |
 | Gate check, KitChecks | open | |
-| Reviews (fresh context; other model family) | open | |
+| Reviews (fresh context; other model family) | done | (a) other model family, diff only (`gemini-4-carbon-high`): its blocker was the lead's packet (diffed against today's `main`, which R2 had not been rebased onto); one minor (`forkExchange` kill unguarded) is how the old voice code was too; (b) fresh-context **self-review** that ran code: 0 blocker, 0 major, 4 minor; one closed by a tightened structural test, three were already so before R2 (recorded below) |
 | PR, CI, merge | open | |
 
 Next step: collect S2 (worktree `r2-pickers`) and S3 (worktree `r2-s3-store`), both started from S1's commit; cherry-pick S3 onto `r2-pickers`; gate, KitChecks, reviews, PR.
@@ -26,6 +26,8 @@ Next step: collect S2 (worktree `r2-pickers`) and S3 (worktree `r2-s3-store`), b
 ## Slices
 
 ## Rulings
+
+- Ruling (review): left as they were before R2 — `cleanup()` removes a record it cannot read or parse (another process mid-write, or a transient EMFILE: the user's "yes" then reads "No matching Foreplay request"; never a double claim); a `cleanup()` that throws when quoting shows "credits may have been consumed" although nothing was sent (errs safe); `writeOnce` opens before it serialises, so a value that cannot be serialised leaves an empty record (no caller passes one). Each is a candidate for a later release, not a move.
 
 - Ruling: the gate was armed again as `gate-r2b.json` after S0 — because the structural test did not strip comments on a Windows checkout (CRLF), found when the same mistake failed R1's CI; no production file had changed yet, and the S0 pins are now frozen with the other tests.
 - Ruling: `runPaid`'s six internal failure sentences stay pinned word for word — because a move must not change them; a later release may free them.
