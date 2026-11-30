@@ -77,7 +77,12 @@ namespace DSHProxy
                     ImageKey = Json.Str(Json.Get(m, "account")),
                     ToolTipText = (known.Length > 0 ? known + "  \u00B7  " : "") + "Service: " + service
                 };
-                if (reason == "new" && offered) { row.ForeColor = Theme.Accent; row.Font = new Font(modelsList.Font, FontStyle.Bold); }
+                if (reason == "new" && offered)
+                {
+                    row.ForeColor = Theme.Accent;
+                    if (newModelFont == null) newModelFont = new Font(modelsList.Font, FontStyle.Bold);
+                    row.Font = newModelFont;
+                }
                 else if (!offered) row.ForeColor = Theme.Muted;
                 modelsList.Items.Add(row);
             }
@@ -87,6 +92,10 @@ namespace DSHProxy
 
         // What each row was filled with, or was last changed to by the user.
         private readonly Dictionary<string, bool> modelTicks = new Dictionary<string, bool>();
+
+        // The bold of a new model's row: one font, shared by every such row
+        // for as long as the window lives.
+        private Font newModelFont;
 
         private void OnModelChecked(ItemCheckEventArgs e)
         {

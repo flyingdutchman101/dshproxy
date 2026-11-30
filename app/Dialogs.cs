@@ -241,9 +241,9 @@ namespace DSHProxy
                 form.ShowInTaskbar = owner == null;
                 form.AutoSize = true;
                 form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                form.Font = Theme.Ui(9.5f);
+                form.Font = Owned.By(form, Theme.Ui(9.5f));
                 form.Padding = new Padding(14);
-                var appIcon = AppIcon.Load(SystemInformation.SmallIconSize);
+                var appIcon = Owned.By(form, AppIcon.Load(SystemInformation.SmallIconSize));
                 if (appIcon != null) form.Icon = appIcon;
 
                 var rows = 2;
@@ -473,8 +473,8 @@ namespace DSHProxy
                 form.MaximizeBox = false;
                 form.ShowInTaskbar = false;
                 form.ClientSize = new Size(500, 248);
-                form.Font = Theme.Ui(9.5f);
-                var label = new GlassLabel { Text = "Charge " + model + " to:", Left = 20, Top = 18, AutoSize = true, Font = Theme.Ui(10.5f, FontStyle.Bold) };
+                form.Font = Owned.By(form, Theme.Ui(9.5f));
+                var label = new GlassLabel { Text = "Charge " + model + " to:", Left = 20, Top = 18, AutoSize = true, Font = Owned.By(form, Theme.Ui(10.5f, FontStyle.Bold)) };
                 var combo = new ComboBox { Left = 20, Top = 50, Width = 460, DropDownStyle = ComboBoxStyle.DropDownList, TabIndex = 0, AccessibleName = "Billing route for " + model };
                 foreach (var route in routes)
                 {
@@ -519,7 +519,7 @@ namespace DSHProxy
                 form.MinimizeBox = false;
                 form.MaximizeBox = false;
                 form.ShowInTaskbar = false;
-                form.Font = Theme.Ui(9.5f);
+                form.Font = Owned.By(form, Theme.Ui(9.5f));
                 form.ClientSize = new Size(560, 560);
 
                 var body = Glass.Make(new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(22, 18, 22, 10), Margin = new Padding(0) }, 22, true);
@@ -534,11 +534,11 @@ namespace DSHProxy
                     AutoSize = true,
                     MaximumSize = new Size(470, 0),
                     ForeColor = Theme.Bad,
-                    Font = Theme.Ui(9.5f)
+                    Font = Owned.By(form, Theme.Ui(9.5f))
                 };
                 banner.Controls.Add(bannerText);
                 body.Controls.Add(banner);
-                body.Controls.Add(new GlassLabel { Text = label + " \u00B7 " + email, AutoSize = true, Font = Theme.Ui(12f, FontStyle.Bold), Margin = new Padding(0, 0, 0, 6) });
+                body.Controls.Add(new GlassLabel { Text = label + " \u00B7 " + email, AutoSize = true, Font = Owned.By(form, Theme.Ui(12f, FontStyle.Bold)), Margin = new Padding(0, 0, 0, 6) });
                 body.Controls.Add(new GlassLabel { Text = "A reset makes your used-up limits full again straight away. ChatGPT keeps it only if you have nothing used up.", AutoSize = true, MaximumSize = new Size(470, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 0, 0, 10) });
                 foreach (var item in windows)
                 {
@@ -547,7 +547,7 @@ namespace DSHProxy
                     var left = Json.Num(w, "leftPercent", 0);
                     body.Controls.Add(new GlassLabel { Text = string.Format("Now: {0} {1:0}% left \u00B7 {2}", Json.Str(Json.Get(w, "title")), left, Format.Reset(Json.Str(Json.Get(w, "resetsAt")))), AutoSize = true, ForeColor = Theme.ForLevel(DisplayContract.LimitLevel(display, left)), Margin = new Padding(0, 0, 0, 2) });
                 }
-                body.Controls.Add(new GlassLabel { Text = "Resets you have:", AutoSize = true, Font = Theme.Ui(9.5f, FontStyle.Bold), Margin = new Padding(0, 12, 0, 4) });
+                body.Controls.Add(new GlassLabel { Text = "Resets you have:", AutoSize = true, Font = Owned.By(form, Theme.Ui(9.5f, FontStyle.Bold)), Margin = new Padding(0, 12, 0, 4) });
 
                 Dictionary<string, object> picked = null;
                 foreach (var item in credits)
@@ -556,7 +556,7 @@ namespace DSHProxy
                     var expires = Format.ParseTime(Json.Str(Json.Get(credit, "expiresAt")));
                     var detail = Json.Str(Json.Get(credit, "description"));
                     if (expires.HasValue) detail = (detail.Length > 0 ? detail + " \u00B7 " : "") + "expires " + expires.Value.ToString("d MMM yyyy", CultureInfo.CurrentCulture);
-                    var choice = new GlassRadio { Text = Json.Str(Json.Get(credit, "title")), AutoSize = true, Tag = credit, Margin = new Padding(0, 2, 0, 0), Font = Theme.Ui(9.5f, FontStyle.Bold) };
+                    var choice = new GlassRadio { Text = Json.Str(Json.Get(credit, "title")), AutoSize = true, Tag = credit, Margin = new Padding(0, 2, 0, 0), Font = Owned.By(form, Theme.Ui(9.5f, FontStyle.Bold)) };
                     choice.CheckedChanged += (s, e) => { if (choice.Checked) picked = (Dictionary<string, object>)choice.Tag; };
                     body.Controls.Add(choice);
                     if (detail.Length > 0) body.Controls.Add(new GlassLabel { Text = detail, AutoSize = true, MaximumSize = new Size(450, 0), ForeColor = Theme.Muted, Margin = new Padding(18, 0, 0, 6) });
@@ -564,8 +564,8 @@ namespace DSHProxy
                 }
 
                 if (credits.Count == 0) body.Controls.Add(new GlassLabel { Text = "ChatGPT did not name the reset; the next one available would be used.", AutoSize = true, MaximumSize = new Size(450, 0), ForeColor = Theme.Muted, Margin = new Padding(0, 6, 0, 0) });
-                body.Controls.Add(new GlassLabel { Text = string.Format("Type {0} to confirm:", Phrase), AutoSize = true, Font = Theme.Ui(9.5f, FontStyle.Bold), ForeColor = Theme.Bad, Margin = new Padding(0, 14, 0, 4) });
-                var typing = new TextBox { Width = 180, Font = Theme.Mono(12f), Margin = new Padding(0, 0, 0, 2) };
+                body.Controls.Add(new GlassLabel { Text = string.Format("Type {0} to confirm:", Phrase), AutoSize = true, Font = Owned.By(form, Theme.Ui(9.5f, FontStyle.Bold)), ForeColor = Theme.Bad, Margin = new Padding(0, 14, 0, 4) });
+                var typing = new TextBox { Width = 180, Font = Owned.By(form, Theme.Mono(12f)), Margin = new Padding(0, 0, 0, 2) };
                 body.Controls.Add(typing);
 
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 60, Padding = new Padding(14, 10, 14, 10) };
@@ -727,9 +727,9 @@ namespace DSHProxy
                 form.ShowInTaskbar = owner == null;
                 form.AutoSize = true;
                 form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                form.Font = Theme.Ui(9.5f);
+                form.Font = Owned.By(form, Theme.Ui(9.5f));
                 form.Padding = new Padding(14);
-                var appIcon = AppIcon.Load(SystemInformation.SmallIconSize);
+                var appIcon = Owned.By(form, AppIcon.Load(SystemInformation.SmallIconSize));
                 if (appIcon != null) form.Icon = appIcon;
 
                 var rows = 2;
@@ -786,7 +786,7 @@ namespace DSHProxy
                 form.MinimizeBox = false;
                 form.MaximizeBox = false;
                 form.ClientSize = new Size(440, 150);
-                form.Font = Theme.Ui(9f);
+                form.Font = Owned.By(form, Theme.Ui(9f));
                 var label = new GlassLabel { Text = "API key for " + provider + ":", Left = 20, Top = 18, AutoSize = true };
                 var box = new TextBox { Left = 20, Top = 44, Width = 400, UseSystemPasswordChar = true };
                 var ok = Skin.Primary(new PillButton { Text = "Save", Left = 228, Top = 96, Width = 92, Height = 38, DialogResult = DialogResult.OK });
@@ -797,6 +797,26 @@ namespace DSHProxy
                 Skin.Apply(form);
                 return form.ShowDialog(owner) == DialogResult.OK ? box.Text.Trim() : null;
             }
+        }
+    }
+
+    // Fonts, images and icons made for one control or dialog. Windows Forms
+    // disposes none of them with the control that shows them, so each is
+    // disposed when its owner is.
+    internal static class Owned
+    {
+        // `thing` (null passes through), disposed with `owner`.
+        public static T By<T>(System.Windows.Forms.Control owner, T thing) where T : class, IDisposable
+        {
+            if (thing != null) owner.Disposed += (s, e) => thing.Dispose();
+            return thing;
+        }
+
+        // `control` with `font` as its own font, disposed with it.
+        public static T WithFont<T>(T control, Font font) where T : System.Windows.Forms.Control
+        {
+            control.Font = By(control, font);
+            return control;
         }
     }
 }

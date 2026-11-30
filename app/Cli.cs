@@ -122,7 +122,9 @@ namespace DSHProxy
                 process.StandardInput.Close();
                 if (!process.WaitForExit(timeoutMs))
                 {
-                    try { process.Kill(); } catch (InvalidOperationException) { }
+                    // Node and every process it started: a child left behind
+                    // would keep running after the command has given up.
+                    ProcessTree.Kill(process);
                     return new Result { Code = -1, Out = "", Err = "The command did not finish in time." };
                 }
                 return new Result { Code = process.ExitCode, Out = output.Result, Err = errors.Result };

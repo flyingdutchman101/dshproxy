@@ -33,6 +33,7 @@ namespace DSHProxy
                 ThreadPool.QueueUserWorkItem(_ => {
                     var data = new List<Dictionary<string, object>>();
                     var message = "Availability loaded. No paid request made.";
+                    var failed = false;
                     try {
                         var reply = cli.Run(args, null, 30000);
                         if (reply.Code != 0) throw new InvalidOperationException("Availability command failed. Refresh to check saved state.");
@@ -55,9 +56,11 @@ namespace DSHProxy
                             message = "Availability saved. Choose Apply to DeepSeek Harness to update your profiles. No paid request made.";
                             if (section == "foreplay-tools" && args[args.Length - 1] == "on") message += " Plugin reload may be needed.";
                         }
-                    } catch (Exception) { message = "Could not load or apply availability. Refresh to check saved state; no paid request made."; }
+                    } catch (Exception) { failed = true; data.Clear(); message = "Could not load or apply availability. Refresh to check saved state; no paid request made."; }
                     try { BeginInvoke(new Action(() => {
-                        rows.Controls.Clear();
+                        // A failed command says nothing about the switches: they
+                        // stay as they were. Otherwise the old rows are released.
+                        if (!failed) Children.Release(rows);
                         foreach (var row in data) {
                             var id = (string)Json.Get(row, "id");
                             var toggle = new CheckBox { AutoSize = true, Text = (string)Json.Get(row, "name"), Checked = (bool)Json.Get(row, "enabled") };

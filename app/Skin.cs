@@ -537,6 +537,7 @@ namespace DSHProxy
         protected override void OnParentChanged(EventArgs e) { Forget(); base.OnParentChanged(e); }
         protected override void OnVisibleChanged(EventArgs e) { Forget(); base.OnVisibleChanged(e); }
         protected override void OnResize(EventArgs e) { Forget(); base.OnResize(e); }
+        protected override void Dispose(bool disposing) { if (disposing && background != null) { background.Dispose(); background = null; } base.Dispose(disposing); }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
@@ -1907,9 +1908,9 @@ namespace DSHProxy
                 form.ShowInTaskbar = owner == null;
                 form.AutoSize = true;
                 form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                form.Font = Theme.Ui(9.5f);
+                form.Font = Owned.By(form, Theme.Ui(9.5f));
                 form.Padding = new Padding(14);
-                var appIcon = AppIcon.Load(SystemInformation.SmallIconSize);
+                var appIcon = Owned.By(form, AppIcon.Load(SystemInformation.SmallIconSize));
                 if (appIcon != null) form.Icon = appIcon;
 
                 var layout = Glass.Make(new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, RowCount = 2, Padding = new Padding(20, 20, 20, 16) }, 22, true);

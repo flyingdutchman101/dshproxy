@@ -59,7 +59,7 @@ namespace DSHProxy
             MaximizeBox = false;
             ShowInTaskbar = false;
             ClientSize = new Size(548, 520);
-            Font = Theme.Ui(9.5f);
+            Font = Owned.By(this, Theme.Ui(9.5f));
             holder.Controls.Add(body);
             Controls.Add(holder);
             Controls.Add(buttons);
@@ -86,7 +86,7 @@ namespace DSHProxy
 
         private static Label Heading(string text)
         {
-            return new GlassLabel { Text = text, Dock = DockStyle.Top, Height = 38, Font = Theme.Ui(15f, FontStyle.Bold), ForeColor = Theme.Text };
+            return Owned.WithFont(new GlassLabel { Text = text, Dock = DockStyle.Top, Height = 38, ForeColor = Theme.Text }, Theme.Ui(15f, FontStyle.Bold));
         }
 
         private static Label Text2(string text, Color color)
@@ -124,6 +124,7 @@ namespace DSHProxy
                     ImageAlign = ContentAlignment.MiddleLeft,
                     TextImageRelation = TextImageRelation.ImageBeforeText
                 };
+                Owned.By(choice, choice.Image);
                 choice.Click += (s, e) => Begin(key, label);
                 list.Controls.Add(choice);
             }
@@ -139,6 +140,7 @@ namespace DSHProxy
         {
             var image = Logos.Sized(key, 44);
             var row = new Panel { Dock = DockStyle.Top, Height = image == null ? 0 : 52 };
+            Owned.By(row, image);
             if (image != null) row.Controls.Add(new GlassPicture { Image = image, Size = new Size(44, 44), Location = new Point(0, 0) });
             return row;
         }
@@ -193,7 +195,7 @@ namespace DSHProxy
             if (device && code.Length > 0)
             {
                 var codeRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, FlowDirection = FlowDirection.LeftToRight };
-                var codeLabel = new GlassLabel { Text = code, AutoSize = true, Font = Theme.Mono(22f, FontStyle.Bold), ForeColor = Theme.Accent, Margin = new Padding(0, 10, 16, 0) };
+                var codeLabel = new GlassLabel { Text = code, AutoSize = true, Font = Owned.By(codeRow, Theme.Mono(22f, FontStyle.Bold)), ForeColor = Theme.Accent, Margin = new Padding(0, 10, 16, 0) };
                 var copyCode = Skin.Outline(new PillButton { Text = "Copy code", Width = 104, Height = 32, Margin = new Padding(0, 12, 0, 0) });
                 copyCode.Click += (s, e) => Clipboard.SetText(code);
                 codeRow.Controls.Add(codeLabel);
@@ -278,8 +280,8 @@ namespace DSHProxy
             Reset(done, another);
             AcceptButton = done;
             body.Controls.Add(Text2("DSHProxy can now use this subscription. Its limits appear on the Accounts tab within a minute.", Theme.Muted));
-            body.Controls.Add(new GlassLabel { Text = account.Length > 0 ? account : "", Dock = DockStyle.Top, Height = 28, Font = Theme.Ui(11f) });
-            body.Controls.Add(new GlassLabel { Text = "\u2713  Signed in to " + sessionLabel, Dock = DockStyle.Top, Height = 40, Font = Theme.Ui(14f, FontStyle.Bold), ForeColor = Theme.Ok });
+            body.Controls.Add(Owned.WithFont(new GlassLabel { Text = account.Length > 0 ? account : "", Dock = DockStyle.Top, Height = 28 }, Theme.Ui(11f)));
+            body.Controls.Add(Owned.WithFont(new GlassLabel { Text = "\u2713  Signed in to " + sessionLabel, Dock = DockStyle.Top, Height = 40, ForeColor = Theme.Ok }, Theme.Ui(14f, FontStyle.Bold)));
             body.Controls.Add(LogoBox(sessionKey));
         }
 
@@ -295,7 +297,7 @@ namespace DSHProxy
                 buttons.Controls.Add(retry);
             }
             body.Controls.Add(Text2(message, Theme.Text));
-            body.Controls.Add(new GlassLabel { Text = "Sign-in to " + label + " did not finish", Dock = DockStyle.Top, Height = 40, Font = Theme.Ui(13f, FontStyle.Bold), ForeColor = Theme.Bad });
+            body.Controls.Add(Owned.WithFont(new GlassLabel { Text = "Sign-in to " + label + " did not finish", Dock = DockStyle.Top, Height = 40, ForeColor = Theme.Bad }, Theme.Ui(13f, FontStyle.Bold)));
             body.Controls.Add(LogoBox(key ?? sessionKey));
         }
     }

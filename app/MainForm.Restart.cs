@@ -81,7 +81,7 @@ namespace DSHProxy
                 case IdleStop.Outcome.Stopped:
                     // Stopped with nothing in flight. Should its process still be
                     // there, ending it cuts nothing: its port is closed.
-                    if (gone) gateway = null;
+                    if (gone) { if (gateway != null) gateway.Dispose(); gateway = null; }
                     else StopGateway();
                     inFlight = 0;
                     AppendLog("Restart: the gateway stopped at a moment with nothing in flight. Starting it again.");
@@ -96,6 +96,7 @@ namespace DSHProxy
                     if (gone)
                     {
                         // It stopped in the very moment Cancel was pressed.
+                        if (gateway != null) gateway.Dispose();
                         gateway = null;
                         inFlight = 0;
                         AppendLog("Restart: the gateway had already stopped when the wait was cancelled. Starting it again.");
@@ -108,6 +109,7 @@ namespace DSHProxy
                 default:
                     if (gone)
                     {
+                        if (gateway != null) gateway.Dispose();
                         gateway = null;
                         inFlight = 0;
                         AppendLog("Restart: the gateway has stopped (" + result.Message + "). Starting it again.");
@@ -201,6 +203,7 @@ namespace DSHProxy
             catch (InvalidOperationException) { ended = false; }
             catch (System.ComponentModel.Win32Exception) { ended = false; }
             if (!ended) return;
+            if (gateway != null) gateway.Dispose();
             gateway = null;
             // Not when another gateway answers at the address by now: the start
             // says so. What the watch was answered counts only for the address

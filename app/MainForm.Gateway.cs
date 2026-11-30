@@ -46,7 +46,13 @@ namespace DSHProxy
                 request.Timeout = 1500;
                 using (var response = (HttpWebResponse)request.GetResponse()) return (int)response.StatusCode == 200;
             }
-            catch (WebException) { return false; }
+            catch (WebException error)
+            {
+                // An answer other than 200 comes with its response, which
+                // keeps the connection until it is closed.
+                if (error.Response != null) error.Response.Close();
+                return false;
+            }
         }
 
         // True when a gateway process was started here.
@@ -73,6 +79,9 @@ namespace DSHProxy
             try
             {
                 var started = cli.StartHidden(new[] { "start" });
+                // The process of an earlier start has ended (see above): its
+                // handle is released with it.
+                if (gateway != null) gateway.Dispose();
                 gateway = started;
                 gatewayStartedAt = DateTime.UtcNow;
                 started.EnableRaisingEvents = true;
@@ -107,6 +116,9 @@ namespace DSHProxy
                 catch (InvalidOperationException) { }
                 return;
             }
+            // Stopped or replaced before it ended: this window holds it no
+            // longer, and its handle is released.
+            if (gateway != ended) ended.Dispose();
             if (gateway != ended || quitting) return;
             ForgetInFlight();
             // It was starting or not answering: now there is no process. A
