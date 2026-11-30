@@ -2,42 +2,14 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { API_PROVIDERS, providerRegionKey } = require("./catalog");
+// The ladders a new data folder starts with: see default-lanes.js.
+const { DEFAULT_LANES } = require("./default-lanes");
+const { replaceFileSync } = require("./filelock");
+const presets = require("./presets");
 
 // The gateway and its backend only ever listen on this machine. A setting that
 // names any other address is ignored rather than widened.
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
-
-// Ladders from the DeepSeek Harness working defaults (~/.dsh/AGENTS.md). The
-// reviewer ladder leaves out GPT: main and builder start on GPT, and automatic
-// failover cannot check which model wrote the code under review.
-//
-// Each working lane names a second model on the Claude subscription outside
-// Fable, and a model on the ChatGPT subscription: Fable has its own weekly
-// limit, so a lane whose only Claude rung is Fable stops when that limit is
-// used up although the account still serves Opus, Sonnet and Haiku.
-//
-// Organized by role (docs/work/0024-model-lanes/research.md, 29 Nov): main and
-// builder on the high-quota strong tier (6.2 Sol, Opus/Sonnet, Neon/Hydrogen),
-// architect on the scarce top tier (Fable, 6.2 Astra, Carbon), scout and auto
-// on the bulk tier (Luna, Haiku, Hydrogen, Flash Lite). The first rungs rotate
-// ChatGPT, Claude and Google, so one account running out never stops a lane;
-// paid API models come last. Gemini 4 Argon and 3.8 Flash left Antigravity on
-// 30 Nov; GPT 6 Astra and 6.1 Terra are replaced by 6.2 Astra.
-const DEFAULT_LANES = {
-  main: ["gpt-6.2-sol", "claude-opus-5-5", "gemini-4-neon-xhigh", "ag-c55o-high", "deepseek/deepseek-v4-pro"],
-  scout: ["gpt-6-luna", "claude-haiku-5-5", "gemini-3.5-flash-lite", "gemini-4-hydrogen-xhigh", "deepseek/deepseek-flash", "qwen/qwen3.8-flash"],
-  builder: ["gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-hydrogen-xhigh", "gpt-6.1-sol", "deepseek/deepseek-v4-pro", "deepseek/deepseek-flash"],
-  architect: ["claude-fable-5-2", "gpt-6.2-astra", "gemini-4-carbon-high", "claude-opus-5-5", "deepseek/deepseek-v4-pro"],
-  reviewer: ["gemini-4-carbon-high", "claude-opus-5-5", "gemini-4-neon-xhigh", "ag-c55o-high", "deepseek/deepseek-v4-pro"],
-  // A Google-only ladder: one Gemini model being throttled no longer fails the
-  // turn, the gateway cools it and answers from the next one.
-  google: ["gemini-4-neon-xhigh", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-3.5-flash-lite"],
-  // For swarms: the gateway starts each new conversation on the least busy
-  // account among the subscription rungs (no per-request bill), so parallel
-  // workers share three accounts instead of queueing on one model. The cheap,
-  // high-quota model of each account comes first; API rungs stay last.
-  auto: ["gpt-6-luna", "claude-haiku-5-5", "gemini-4-hydrogen-xhigh", "claude-sonnet-5-5", "gpt-6.2-sol", "gemini-3.5-flash-lite", "deepseek/deepseek-flash", "qwen/qwen3.8-flash"]
-};
 
 const DEFAULTS = {
   host: "127.0.0.1",
@@ -185,21 +157,19 @@ function load(home = homeDir()) {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${file} does not hold a settings object. Fix it, or move it away to start from the defaults.`);
   const clean = sanitize(value);
-  // Required here, not at the top: presets reads DEFAULT_LANES from this file.
-  clean.lanes = require("./presets").upgrade(clean.lanes);
+  clean.lanes = presets.upgrade(clean.lanes);
   return clean;
 }
 
-// Written to a temporary file first, so an interrupted save cannot leave a
-// half-written settings file.
+// Put in place as a whole, so an interrupted save cannot leave a half-written
+// settings file. On Windows the desktop app or a virus scanner can have the
+// old file open for a moment, which is waited out rather than losing the save.
 function save(settings, home = homeDir()) {
   const clean = sanitize(settings);
   const file = paths(home).settings;
-  const temporary = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(home, { recursive: true });
-  const stored = { ...clean, lanes: require("./presets").forStorage(clean.lanes) };
-  fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`);
-  fs.renameSync(temporary, file);
+  const stored = { ...clean, lanes: presets.forStorage(clean.lanes) };
+  replaceFileSync(file, `${JSON.stringify(stored, null, 2)}\n`, { retry: process.platform === "win32" });
   return clean;
 }
 

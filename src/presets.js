@@ -2,7 +2,7 @@
 // switched as a whole. A lane is the same model ID in every preset; only the
 // order and the members change.
 
-const { DEFAULT_LANES } = require("./settings");
+const { DEFAULT_LANES } = require("./default-lanes");
 
 // Max performance: the strongest model each lane can reach, whatever it costs.
 // Subscription models first (already paid for), API models as a last resort.

@@ -7,6 +7,7 @@ const accounts = require("./accounts");
 const catalog = require("./catalog");
 const secrets = require("./secrets");
 const settingsFile = require("./settings");
+const { replaceFileSync } = require("./filelock");
 const { availability } = require("./lanes");
 const { parseCatalog, buildModels, listModels, suggestions } = require("./models");
 
@@ -59,19 +60,28 @@ function masterKeyFile(home) {
   return path.join(home, "master.key");
 }
 
+// Unlocking the master key starts PowerShell on Windows and asks the Keychain
+// on macOS, so whoever reads several kinds of saved key shares one unlock:
+// the function returned here unlocks when it is first called and gives every
+// later call the same answer. The key, or null when there is no key file or
+// the system will not unlock it. Made anew for every reading, never kept.
+function unlockOnce(home) {
+  let unlocking = null;
+  return () => {
+    unlocking ||= (async () => secrets.loadMasterKey(masterKeyFile(home)))().catch(() => null);
+    return unlocking;
+  };
+}
+
 // Decrypts the saved API keys. `readable` is { [provider]: { region, apiKey } };
 // `unreadable` lists providers whose saved key could not be decrypted.
-async function readProviders(settings, home) {
+// `unlock` is for a caller that reads more with the same key (see snapshot).
+async function readProviders(settings, home, unlock = unlockOnce(home)) {
   const readable = {};
   const unreadable = [];
   const saved = Object.entries(settings.providers);
   if (!saved.length) return { readable, unreadable };
-  let key = null;
-  try {
-    key = await secrets.loadMasterKey(masterKeyFile(home));
-  } catch {
-    key = null;
-  }
+  const key = await unlock();
   for (const [provider, entry] of saved) {
     const apiKey = key ? secrets.decryptWithKey(key, entry.keyEnc) : null;
     if (apiKey) readable[provider] = { region: entry.region, apiKey };
@@ -84,11 +94,10 @@ async function readProviders(settings, home) {
 // A custom OpenAI-compatible endpoint (LiteLLM, One API, any OpenAI-shaped
 // service) is stored by name with its key encrypted like any provider key.
 
-async function readCustom(settings, home) {
+async function readCustom(settings, home, unlock = unlockOnce(home)) {
   const saved = settings.custom || [];
   if (!saved.length) return { entries: [], unreadable: [] };
-  let key = null;
-  try { key = await secrets.loadMasterKey(masterKeyFile(home)); } catch { key = null; }
+  const key = await unlock();
   const entries = [];
   const unreadable = [];
   for (const entry of saved) {
@@ -157,12 +166,12 @@ function readDiscovery(home = settingsFile.homeDir()) {
   }
 }
 
+// Put in place as a whole: the CLI reads this file while the gateway writes
+// it. On Windows a reader can have the old file open for a moment, which is
+// waited out rather than losing what the gateway learnt.
 function saveDiscovery(home, value) {
-  const file = discoveryFile(home);
-  const temporary = `${file}.${process.pid}.tmp`;
   fs.mkdirSync(home, { recursive: true });
-  fs.writeFileSync(temporary, JSON.stringify(value));
-  fs.renameSync(temporary, file);
+  replaceFileSync(discoveryFile(home), JSON.stringify(value), { retry: process.platform === "win32" });
 }
 
 // The models that can serve right now, with the lanes that have at least one
@@ -228,8 +237,11 @@ function profileModels(state) {
 async function snapshot(home = settingsFile.homeDir()) {
   const settings = settingsFile.load(home);
   const authDir = settingsFile.authDirFor(settings, home);
-  const { readable, unreadable } = await readProviders(settings, home);
-  const customEndpoints = await readCustom(settings, home);
+  // One unlock for the API keys and the custom endpoints together, and none
+  // when neither is saved.
+  const unlock = unlockOnce(home);
+  const { readable, unreadable } = await readProviders(settings, home, unlock);
+  const customEndpoints = await readCustom(settings, home, unlock);
   const activeAccounts = accounts.activeProviders(authDir);
   const discovery = readDiscovery(home);
   return {

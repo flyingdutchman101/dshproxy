@@ -7,7 +7,7 @@
 // refused, so a website cannot drive sign-in through the gateway.
 
 const crypto = require("crypto");
-const fs = require("fs");
+const { replaceFileSync } = require("./filelock");
 
 const PREFIX = "/dshproxy/control/";
 const MAX_BODY = 64 * 1024;
@@ -16,10 +16,11 @@ function newToken() {
   return crypto.randomBytes(32).toString("hex");
 }
 
+// The file is the owner's alone from its first moment, and a reader finds the
+// last token or this one, never a part. On Windows the desktop app can be
+// reading the old file just then, which is waited out.
 function writeToken(file, token) {
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${token}\n`, { mode: 0o600 });
-  fs.renameSync(temporary, file);
+  replaceFileSync(file, `${token}\n`, { mode: 0o600, retry: process.platform === "win32" });
 }
 
 function sameToken(a, b) {

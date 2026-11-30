@@ -7,6 +7,7 @@
 // replaces is kept, so a rollback is one step.
 
 const fs = require("fs");
+const { replaceFileSync } = require("../filelock");
 
 const REPO = "router-for-me/CLIProxyAPI";
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -98,10 +99,11 @@ function readLock(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
+// Put in place as a whole: the gateway reads this file on every start. On
+// Windows another program can have the old file open for a moment, which is
+// waited out rather than losing the switch.
 function writeLock(file, lock) {
-  const temporary = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(lock, null, 2)}\n`);
-  fs.renameSync(temporary, file);
+  replaceFileSync(file, `${JSON.stringify(lock, null, 2)}\n`, { retry: process.platform === "win32" });
 }
 
 // `install(lock)` downloads and checks a version; `trial(binary, lock)` runs
@@ -159,4 +161,4 @@ function createUpdater({ lockFile, binDir, install, trial, restart, current: cur
   return { apply, rollback, isRunning: () => running };
 }
 
-module.exports = { LATEST_URL, compareVersions, parseChecksums, lockFromRelease, checkForUpdate, createUpdater, readLock };
+module.exports = { LATEST_URL, compareVersions, parseChecksums, lockFromRelease, checkForUpdate, createUpdater, readLock, writeLock };

@@ -13,7 +13,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const { PREFIX: CONTROL_PREFIX } = require("./control");
-const { readLock, compareVersions } = require("./backend/updater");
+const { readLock, writeLock, compareVersions } = require("./backend/updater");
 
 // A restart after a backend update or rollback waits this long, at most, for
 // a moment with no request in flight, and says so in the log this often.
@@ -377,8 +377,7 @@ function rollbackLock(out) {
     out("There is no previous backend version to go back to.");
     return false;
   }
-  fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(current.previous, null, 2)}\n`);
-  fs.renameSync(`${file}.tmp`, file);
+  writeLock(file, current.previous);
   out(`Back on CLIProxyAPI ${current.previous.version} (from ${current.version}).`);
   return true;
 }
