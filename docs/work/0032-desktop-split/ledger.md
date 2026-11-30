@@ -14,7 +14,7 @@
 | Scout | done | facts below |
 | Spec and plan | done | [spec.md](spec.md), [plan.md](plan.md) |
 | S1 verify (move script, Windows CI) | done | move script: only moves (413 chunks, 6 → 26 files); Windows CI run 46406219346 (draft PR #16): the app builds, 1712 tests, the only 3 failures are the structural rules left for S2 |
-| S2 verify (Windows CI) | open | |
+| S2 verify (Windows CI) | fix round 1 | fix run 46411551325: all 7 jobs green. Red probe run 46411558537 (the new tests against the code before S2): D1 (picker rows) and D4 (dialogs) fail as they must; D2 (tree kill) and D3 (failed response) PASS on the old code, so they prove nothing yet: [briefs/FIX1.md](briefs/FIX1.md) |
 | S3 verify | done | not reproduced; no change; KitChecks 53/53, app builds |
 | Gate check, KitChecks, app build | open | |
 | Reviews | open | |
