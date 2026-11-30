@@ -24,7 +24,7 @@ TRACKED.update(PLUGIN+name for name in '''FOREPLAY.md README.md cordis.patch.yml
 for subdir, names in {
     '': 'accounts api-catalog app catalog cli control daemon default-lanes display filelock keywrap-darwin lanes limits login models platform presets primary providers secrets settings',
     'antigravity-cli/': 'client desktop process-tree provider setup-platform setup', 'backend/': 'config install management supervisor trial updater',
-    'daemon/': 'drain offerings', 'dsh/': 'bundle profile', 'gateway/': 'content failover request server sessions', 'krea-helper/': 'mcp oauth',
+    'cli/': 'control-client start status', 'daemon/': 'drain offerings', 'dsh/': 'bundle profile', 'gateway/': 'content failover request server sessions', 'krea-helper/': 'mcp oauth',
     'provider-picker/': 'foreplay-child foreplay-tools index settings voice-child voice', 'research/': 'command',
     'self-update/': 'candidate command desktop-host desktop-worker install-worker install result',
     'video/': 'catalog command elevenlabs keys krea-preset settings transport workspace',

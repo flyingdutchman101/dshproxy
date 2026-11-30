@@ -1,32 +1,21 @@
 const accounts = require("./accounts");
 const app = require("./app");
 const catalog = require("./catalog");
-const daemon = require("./daemon");
-const display = require("./display");
 const profile = require("./dsh/profile");
 const bundle = require("./dsh/bundle");
 const settingsFile = require("./settings");
 const { render } = require("./backend/config");
 const { install } = require("./backend/install");
-const { STATUS_PATH } = require("./gateway/server");
 const presets = require("./presets");
 const fs = require("fs");
-const http = require("http");
 const path = require("path");
-const { PREFIX: CONTROL_PREFIX } = require("./control");
-const { readLock, writeLock, compareVersions } = require("./backend/updater");
+const { lookAt, afterLostAnswer, controlToken, askToStop, askGateway } = require("./cli/control-client");
+const { printAccounts, status, statusJson } = require("./cli/status");
+const { start, stopForRestart, rollbackLock } = require("./cli/start");
 
-// A restart after a backend update or rollback waits this long, at most, for
-// a moment with no request in flight, and says so in the log this often.
-const RESTART_WAIT_MS = 15 * 60 * 1000;
-const RESTART_NOTE_MS = 60 * 1000;
 // `dshproxy stop --when-idle` waits this long when it is not told.
 const STOP_WAIT_SECONDS = 300;
 const MAX_STOP_WAIT_SECONDS = 24 * 60 * 60;
-// When the connection that carries the gateway's answer is lost, the command
-// looks at the gateway itself for this long, at these intervals.
-const LOST_ANSWER_MS = 3000;
-const LOST_ANSWER_PAUSE_MS = 150;
 // How long the stop command waits for the gateway's status before it asks.
 const STOP_STATUS_MS = 2000;
 const STOP_USAGE = `Usage: dshproxy stop --when-idle [--wait SECONDS]  (SECONDS: a whole number from 0 to ${MAX_STOP_WAIT_SECONDS}; default ${STOP_WAIT_SECONDS})`;
@@ -113,151 +102,6 @@ function readSecret(prompt) {
   });
 }
 
-async function runningStatus(origin) {
-  try {
-    const response = await fetch(`${origin}${STATUS_PATH}`, { signal: AbortSignal.timeout(2000) });
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
-  }
-}
-
-const requests = (count) => `${count} request${count === 1 ? "" : "s"}`;
-const span = (ms) => (ms >= 60000 && ms % 60000 === 0 ? `${ms / 60000} min` : `${Math.round(ms / 1000)} s`);
-
-// Stops a running gateway (what daemon.start returned) for a restart without
-// cutting requests: it waits for a moment with nothing in flight, noting the
-// wait in the log every `noteMs`. After `limitMs` it stops anyway and logs how
-// many requests that cut. Resolves { cut } once the gateway has stopped.
-async function stopForRestart(gateway, { limitMs = RESTART_WAIT_MS, noteMs = RESTART_NOTE_MS } = {}) {
-  const busy = gateway.inFlight();
-  if (busy) gateway.log(`Restart requested with ${requests(busy)} in flight: waiting for a moment with none, at most ${span(limitMs)}.`);
-  let waited = 0;
-  while (waited < limitMs) {
-    const step = Math.min(noteMs, limitMs - waited);
-    const result = await gateway.stop({ whenIdle: true, waitMs: step });
-    if (result.stopped) return { cut: 0 };
-    waited += step;
-    if (waited < limitMs) gateway.log(`Restart is waiting for ${requests(result.inFlight)} in flight (${span(waited)} so far, at most ${span(limitMs)}).`);
-  }
-  const cut = gateway.inFlight();
-  await gateway.stop();
-  if (cut) gateway.log(`Restarting after waiting ${span(limitMs)}: ${requests(cut)} in flight ${cut === 1 ? "was" : "were"} cut.`);
-  return { cut };
-}
-
-// One look at the gateway's address: "running" when its status is answered,
-// "closed" when nothing listens there, "unclear" for anything else: no answer
-// within `waitMs`, or one that is not a gateway's status. A gateway that is
-// busy can be slow to answer, so "unclear" is never taken for "closed".
-function lookAt(origin, waitMs = 1000) {
-  return new Promise((resolve) => {
-    const request = http.get(`${origin}${STATUS_PATH}`, { agent: false, timeout: waitMs }, (response) => {
-      const chunks = [];
-      response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => {
-        let status = null;
-        try {
-          status = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        } catch {
-          // not a gateway's status
-        }
-        resolve(response.statusCode === 200 && status !== null && typeof status === "object" ? "running" : "unclear");
-      });
-      response.on("error", () => resolve("unclear"));
-      response.on("close", () => resolve("unclear"));
-    });
-    request.on("timeout", () => request.destroy());
-    request.on("error", (error) => resolve(error.code === "ECONNREFUSED" ? "closed" : "unclear"));
-  });
-}
-
-// What became of a gateway whose answer to the stop call was lost with its
-// connection. A gateway that stops closes its port and removes its control
-// token before it answers, so both gone means "stopped"; one that answers its
-// status is "running". Looks for a few seconds, because a gateway can be in
-// the middle of stopping, and says "unknown" when neither shows by then.
-async function afterLostAnswer(origin, tokenFile) {
-  const deadline = Date.now() + LOST_ANSWER_MS;
-  for (;;) {
-    const seen = await lookAt(origin);
-    if (seen === "running") return "running";
-    if (seen === "closed" && !fs.existsSync(tokenFile)) return "stopped";
-    if (Date.now() >= deadline) return "unknown";
-    await new Promise((resolve) => setTimeout(resolve, LOST_ANSWER_PAUSE_MS));
-  }
-}
-
-// The control token the gateway wrote to its file when it started, or null
-// when the file is missing or does not hold one.
-function controlToken(tokenFile) {
-  try {
-    const token = fs.readFileSync(tokenFile, "utf8").trim();
-    return /^[0-9a-f]{64}$/.test(token) ? token : null;
-  } catch {
-    return null;
-  }
-}
-
-// Asks the running gateway, over its control interface, to stop at a moment
-// with nothing in flight. Resolves { status, text } of its answer, and rejects
-// with the code ANSWER_LOST when the connection is lost before the whole
-// answer has arrived. The token goes into the request header and nowhere else.
-//
-// The connection is not kept for another request (`agent: false`), so it is
-// closed from this side once the answer has been read. A gateway that has
-// stopped waits for that before its process ends, and so never ends while its
-// answer is still on the way.
-function askToStop(origin, token, waitSeconds) {
-  const body = JSON.stringify({ waitSeconds });
-  return new Promise((resolve, reject) => {
-    const lost = () => reject(Object.assign(new Error("The connection to the gateway was lost before it answered."), { code: "ANSWER_LOST" }));
-    const request = http.request(`${origin}${CONTROL_PREFIX}stop`, { method: "POST", agent: false, headers: { "x-dshproxy-token": token, "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (response) => {
-      const chunks = [];
-      let size = 0;
-      response.on("data", (chunk) => {
-        size += chunk.length;
-        if (size <= 64 * 1024) chunks.push(chunk);
-      });
-      response.on("end", () => resolve({ status: response.statusCode, text: Buffer.concat(chunks).toString("utf8") }));
-      response.on("error", lost);
-      response.on("close", lost);
-    });
-    request.on("error", lost);
-    // The gateway answers within the wait, plus the time its backend takes to exit.
-    request.setTimeout((waitSeconds + 60) * 1000, () => request.destroy());
-    request.end(body);
-  });
-}
-
-// One call to the running gateway's control interface. Resolves the JSON it
-// answers; rejects with one sentence for anything else. The token goes into
-// the request header and nowhere else.
-function askGateway(origin, token, name, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const request = http.request(`${origin}${CONTROL_PREFIX}${name}`, { method: "POST", agent: false, headers: { "x-dshproxy-token": token, "content-type": "application/json", "content-length": 2 } }, (response) => {
-      const chunks = [];
-      response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => {
-        let value = null;
-        try {
-          value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        } catch {
-          // reported below
-        }
-        if (response.statusCode === 401) reject(new Error("The running gateway did not accept the control token; it may use another data folder. Nothing was changed."));
-        else if (response.statusCode === 404) reject(new Error("The running gateway is an older DSHProxy that cannot do this. Nothing was changed."));
-        else if (response.statusCode !== 200 || value === null || typeof value !== "object") reject(new Error(`The running gateway refused: ${value?.error || `HTTP ${response.statusCode}`}`));
-        else resolve(value);
-      });
-      response.on("error", () => reject(new Error("The connection to the gateway was lost before it answered.")));
-    });
-    request.on("error", (error) => reject(new Error(`The gateway could not be reached (${error.code || error.message}).`)));
-    request.setTimeout(timeoutMs, () => request.destroy(new Error("no answer in time")));
-    request.end("{}");
-  });
-}
-
 // `dshproxy backend update`: the running gateway looks for a newer
 // CLIProxyAPI and applies it, as the Windows app's Update... button does.
 async function updateBackend(out) {
@@ -276,89 +120,6 @@ async function updateBackend(out) {
   return undefined;
 }
 
-function printAccounts(state, out) {
-  if (!state.accounts.length) {
-    out("Accounts: none. Sign in with `dshproxy login <provider>`.");
-    return;
-  }
-  out("Accounts:");
-  for (const account of state.accounts) out(`  ${account.label}: ${account.account}${account.disabled ? " (disabled)" : ""}${state.settings.primary[account.provider] === account.file ? " (primary)" : ""}`);
-}
-
-async function status(out) {
-  const state = await app.snapshot();
-  const live = await runningStatus(state.origin);
-  out(live ? `Gateway: running on ${state.origin} since ${live.startedAt} (backend ${live.backend.name} ${live.backend.version}, PID ${live.backend.pid})` : `Gateway: not running. Start it with \`dshproxy start\`. It will listen on ${state.origin}.`);
-  if (Number.isInteger(live?.inFlight)) out(`Requests in flight: ${live.inFlight}`);
-  printAccounts(state, out);
-  const keys = Object.keys(state.readable);
-  out(`API keys: ${keys.length ? keys.map((key) => `${key} (${state.readable[key].region})`).join(", ") : "none"}`);
-  if (state.unreadable.length) out(`API keys that cannot be read (enter again with \`dshproxy key set\`): ${state.unreadable.join(", ")}`);
-  out("Lanes:");
-  const cooling = new Map((live?.lanes || []).flatMap((lane) => lane.ladder).filter((rung) => rung.coolingUntil).map((rung) => [rung.model, rung.coolingUntil]));
-  for (const [name, ladder] of Object.entries(state.settings.lanes)) {
-    const rungs = ladder.map((model) => {
-      if (!state.isAvailable(model)) return `${model} (no account or key)`;
-      return cooling.has(model) ? `${model} (skipped until ${new Date(cooling.get(model)).toLocaleTimeString()})` : model;
-    });
-    out(`  ${name}: ${rungs.join(" -> ")}`);
-  }
-  const dsh = profile.state(state.origin);
-  if (!dsh.profiles.length) out("DeepSeek Harness: no profiles found.");
-  for (const item of dsh.profiles) {
-    if (item.error) out(`DeepSeek Harness profile ${item.profile}: ${item.error}`);
-    else if (!item.routes.length) out(`DeepSeek Harness profile ${item.profile}: not applied. Run \`dshproxy dsh apply\`.`);
-    else out(`DeepSeek Harness profile ${item.profile}: ${item.routes.reduce((sum, route) => sum + route.models, 0)} models${item.current ? "" : " (they point at another address; run `dshproxy dsh apply`)"}`);
-  }
-}
-
-// Everything the Windows app shows, as one JSON document. API key values are
-// never included, only which providers have one.
-async function statusJson() {
-  const state = await app.snapshot();
-  const live = await runningStatus(state.origin);
-  const liveLanes = new Map((live?.lanes || []).map((lane) => [lane.name, new Map(lane.ladder.map((rung) => [rung.model, rung.coolingUntil]))]));
-  const lock = app.currentLock(state.home);
-  return {
-    running: Boolean(live),
-    origin: state.origin,
-    startedAt: live?.startedAt ?? null,
-    // Requests the gateway is serving right now; null when it is not running
-    // or is a version that does not count them.
-    inFlight: Number.isInteger(live?.inFlight) ? live.inFlight : null,
-    backend: live ? live.backend : { name: lock.name, version: lock.version, running: false, pid: null },
-    backendLock: { version: lock.version, publishedAt: lock.publishedAt || null, previous: lock.previous ? lock.previous.version : null },
-    update: live?.update || null,
-    discovery: state.discovery,
-    modelList: state.listed.map(({ id, name, account, api, contextWindow, maxTokens, efforts, isNew, offered, reason, created }) => ({ id, name, account, api, contextWindow, maxTokens, efforts, isNew, offered, reason, created })),
-    suggestions: state.suggestions,
-    home: state.home,
-    accounts: state.accounts.map(({ provider, label, account, disabled, expired }) => ({ provider, label, account, disabled, expired })),
-    loginProviders: Object.entries(accounts.PROVIDERS).map(([key, entry]) => ({ key, label: entry.label })),
-    providers: Object.entries(catalog.API_PROVIDERS).map(([key, entry]) => ({
-      key,
-      label: entry.label,
-      regions: Object.entries(entry.regions).map(([regionKey, region]) => ({ key: regionKey, label: region.label }))
-    })),
-    apiKeys: {
-      readable: Object.entries(state.readable).map(([provider, entry]) => ({ provider, region: entry.region })),
-      unreadable: state.unreadable
-    },
-    lanes: Object.entries(state.settings.lanes).map(([name, ladder]) => ({
-      name,
-      ladder: ladder.map((model) => ({ model, available: state.isAvailable(model), coolingUntil: liveLanes.get(name)?.get(model) ?? null }))
-    })),
-    routing: {
-      active: presets.describe(state.settings.lanes),
-      presets: presets.names().map((name) => ({ name, label: presets.get(name).label, summary: presets.get(name).summary }))
-    },
-    models: state.models.map((model) => model.id),
-    deepseekHarness: profile.state(state.origin),
-    // The words, names and thresholds the apps show for the tables above (src/display.js).
-    display: display.build()
-  };
-}
-
 function reportApply(result, dryRun, out) {
   for (const item of result.profiles) {
     const counts = Object.entries(item.routes).map(([key, count]) => `${key} ${count}`).join(", ");
@@ -369,20 +130,6 @@ function reportApply(result, dryRun, out) {
   if (result.credential.created) out(dryRun ? "Would add the DSHPROXY_API_KEY credential reference." : "Added the DSHPROXY_API_KEY credential reference.");
   else if (result.credential.reason !== "already present") out(`Credential reference not added: ${result.credential.reason}`);
   if (!dryRun && result.profiles.some((item) => item.changed)) out("Restart DeepSeek Harness to load the new routes.");
-}
-
-// Puts the previous backend version back in the lock file. Returns false when
-// there is none (or it is older than the shipped version).
-function rollbackLock(out) {
-  const file = app.writableLockFile();
-  const current = readLock(file);
-  if (!current.previous || compareVersions(current.previous.version, app.shippedLock().version) < 0) {
-    out("There is no previous backend version to go back to.");
-    return false;
-  }
-  writeLock(file, current.previous);
-  out(`Back on CLIProxyAPI ${current.previous.version} (from ${current.version}).`);
-  return true;
 }
 
 // What a desktop app sent on standard input for `agy setup`: at most a few KB,
@@ -458,58 +205,8 @@ async function main(argv, out = console.log, io = {}) {
   const dryRun = flags.has("--dry-run");
 
   switch (command) {
-    case "start": {
-      // Restarting after an update or rollback: stop and wait until the ports
-      // are free, then start on the version now in the lock file. If that
-      // version will not start, go back to the previous one.
-      let running = null;
-      let restarting = false;
-      const launch = () => daemon.start({ print: out, restart: restartGateway, exit: () => process.exit(0) }).then((started) => {
-        running = started;
-      });
-      const startWithRetries = async () => {
-        let lastError = null;
-        for (let attempt = 1; attempt <= 3; attempt += 1) {
-          try {
-            await launch();
-            return;
-          } catch (error) {
-            lastError = error;
-            await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
-          }
-        }
-        throw lastError;
-      };
-      async function restartGateway() {
-        if (restarting) return;
-        restarting = true;
-        try {
-          out("Restarting the gateway...");
-          // Waits for a moment with no request in flight, so no session is cut.
-          await stopForRestart(running);
-          try {
-            await startWithRetries();
-          } catch (error) {
-            out(`The gateway did not start on the new backend version: ${error.message}`);
-            const rolled = rollbackLock(out);
-            if (!rolled) process.exit(1);
-            await startWithRetries();
-          }
-        } catch (error) {
-          out(`Restart failed: ${error.message}`);
-          process.exit(1);
-        } finally {
-          restarting = false;
-        }
-      }
-      await launch();
-      const shutdown = () => {
-        Promise.resolve(running.stop()).finally(() => process.exit(0));
-      };
-      process.on("SIGINT", shutdown);
-      process.on("SIGTERM", shutdown);
-      return new Promise(() => {});
-    }
+    case "start":
+      return start(out);
     case "stop": {
       // Only the stop that waits for an idle moment exists: nothing here stops
       // a gateway at once.
