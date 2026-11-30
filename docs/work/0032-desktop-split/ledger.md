@@ -17,7 +17,7 @@
 | S2 verify (Windows CI) | fix round 1 | fix run 46411551325: all 7 jobs green. Red probe run 46411558537 (the new tests against the code before S2): D1 (picker rows) and D4 (dialogs) fail as they must; D2 (tree kill) and D3 (failed response) PASS on the old code, so they prove nothing yet: [briefs/FIX1.md](briefs/FIX1.md) |
 | S3 verify | done | not reproduced; no change; KitChecks 53/53, app builds |
 | Gate check, KitChecks, app build | open | |
-| Reviews | open | |
+| Reviews | fix round 2 | (a) other model family, diff of the leak fixes (`gemini-4-carbon-high`): 1 "major" that does not hold as stated (a gateway that exits by itself is disposed at the next start; a stopped one by its Exited handler; at most one exited process held: minor, recorded), 2 minor; (b) fresh-context **self-review**: 0 blocker, 0 major; the move script probed with 8 kinds of hidden change, all caught; minors. Both found the clicked switch left flipped after a failed command. The lead added two structural rules (every source file compiled and shipped; unqualified `Controls.Clear()`); the rest in [briefs/FIX2.md](briefs/FIX2.md) |
 | PR, CI, merge | open | |
 
 Next step: S2 (leaks, tree kill), proven in Windows CI.

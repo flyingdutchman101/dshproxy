@@ -49,3 +49,27 @@ test("a timed-out CLI command is ended with its whole process tree", () => {
   assert.ok(run, "Cli.Run is found");
   assert.ok(!/\.Kill\(\)/.test(run[0]), "Cli.Run does not call Process.Kill() on the node process alone");
 });
+
+// Tightened after review.
+test("every Windows source file is compiled by build.ps1 and shipped in the kit", () => {
+  const build = fs.readFileSync(path.join(APP, "build.ps1"), "utf8");
+  const pack = fs.readFileSync(path.join(ROOT, "scripts", "package-windows.py"), "utf8");
+  const missing = [];
+  for (const name of cs()) {
+    if (name === "BuildInfo.cs") continue;
+    if (name !== "AcpGuardian.cs" && !build.includes(`'${name}'`)) missing.push(`build.ps1: ${name}`);
+    if (!pack.includes(`app/${name}`)) missing.push(`package-windows.py: ${name}`);
+  }
+  assert.deepEqual(missing, []);
+});
+
+test("no panel or form clears its controls without releasing them, qualified or not", () => {
+  const found = [];
+  for (const name of cs()) {
+    const all = lines(name);
+    all.forEach((line, index) => {
+      if (/(^|[^.\w])Controls\.Clear\(\)/.test(line) && !/static\s+void\s+Release/.test(all.slice(Math.max(0, index - 12), index + 1).join("\n"))) found.push(`${name}:${index + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
+});

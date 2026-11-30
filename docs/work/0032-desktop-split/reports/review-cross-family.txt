@@ -1,0 +1,13 @@
+served by: gemini-4-carbon-high
+
+1. **`app/MainForm.Gateway.cs:83, 121` — MAJOR**
+   `gateway` still leaks its `Process` handle when the process exits before being stopped or replaced.
+   *Failing scenario:* `StartGatewayKnowing` starts `P1` (`gateway = P1`). `P1` crashes or exits on its own; `GatewayExited(P1)` runs on the UI thread while `gateway == P1`, so `if (gateway != ended) ended.Dispose()` (L121) is skipped, and `P1.Exited` will never fire again. When `StopGateway()` is later called (clearing `gateway = null` without disposing it, cf. `MainForm.Restart.cs:84–85`), even a subsequent `StartGateway()` sees `gateway == null` at L83, leaking `P1` permanently. `P1` also stays undisposed if an external gateway answers at L74 (`return false` before L83) or `cli.StartHidden` throws at L80.
+
+2. **`app/MainForm.Gateway.cs:113–121` — MINOR**
+   Deferring `ended.Dispose()` to `Process.Exited` on a thread-pool thread races with `MainForm` handle destruction on close/quit.
+   *Failing scenario:* While `P1` is running, the user closes/quits `MainForm`: `StopGateway()` sets `gateway = null` and kills `P1`, and the form destroys its HWND. When `P1.Exited` fires on a thread-pool thread: (a) if the HWND is mid-teardown or the message pump exits first, `BeginInvoke` throws `InvalidOperationException` (swallowed at L116) or never runs its queued callback, skipping `ended.Dispose()`; (b) if `P1.Exited` fires after `DestroyHandle()` (`IsHandleCreated == false`), WinForms `Control.InvokeRequired` returns `false` on the thread-pool thread, reading `gateway` and `quitting` at L121–122 without synchronization.
+
+3. **`app/MainForm.Pickers.cs:59–63` — MINOR**
+   A failed toggle command leaves the clicked switch visibly flipped rather than as it was (Spec D1).
+   *Failing scenario:* A voice or Foreplay `CheckBox` is unchecked (`off`). The user clicks it; WinForms `AutoCheck` mutates `toggle.Checked` to `true` *before* `CheckedChanged` invokes `run(... "on")`. `cli.Run` times out or returns non-zero (`failed = true`). Skipping `Children.Release(rows)` and rebuild at L63 without reverting `toggle.Checked` leaves the switch visibly checked despite the failed command, and clicking it again to retry sends `"off"` instead of `"on"`.
