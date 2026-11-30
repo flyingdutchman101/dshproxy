@@ -16,7 +16,7 @@
 | S1 verify | done | lead reran: 4 of 5 new tests red on the base (D1; and a coded error not read by its words), 136 pass 0 fail including the five frozen tests; `legacyCode` is the only reader of a message in the child |
 | S3 verify | done | rename; the plugin's 176 tests pass; the new order test red on the base (no export) |
 | S2 verify | done | lead reran: the code-decides tests red on the previous runner (FAILED instead of SIGN_IN_REQUIRED; SIGN_IN_REQUIRED instead of FAILED for an unknown code), the plugin and p5 tests green; an error with an unmapped code gets the cautious answer |
-| S4 verify | open | |
+| S4 verify | done | lead reran the syntax-tree script: same for all three files; no line over 200 characters; the script caught a changed constant in a scratch copy |
 | Gate check, KitChecks | open | |
 | Reviews | open | |
 | PR, CI, merge | open | |
