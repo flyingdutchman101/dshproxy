@@ -11,6 +11,8 @@ const help = `dshproxy video list
   video quote MODEL krea --prompt "PROMPT" [--resolution R]  Preflight in signed-in workspace units
   video submit MODEL krea --max-units COUNT --confirm-charge [--resolution R] "PROMPT"
   video balance krea                     Read workspace units
+  video schema MODEL krea                Read the live tool list and the model's input schema (generates nothing)
+  video upload krea FILE                 Upload one local image (png, jpg, webp; 20 MB at most), print its asset URL
   video submit MODEL ROUTE --max-usd AMOUNT --confirm-charge [--resolution R] "PROMPT"
   video submit minimax-h3 callirra --max-credits COUNT --confirm-charge [--resolution R] "PROMPT"
   video status MODEL ROUTE JOB_ID [--resolution R]  Check once, never resubmit
@@ -22,6 +24,8 @@ Veo uses 4/6/8 seconds (default 8). Aurora requires image+audio and has no fixed
 Yotta: kling-v3-standard yotta uses the standard fixed tier, five seconds, no audio ($0.357 dated estimate); no pixel resolution is promised. Credential: YOTTA_API_KEY or video key set yotta.
 API routes: yotta (Kling v3 Standard only), elevenlabs, videorouter (not H3), videorouter-replicate (Wan only), kovapi (not Flux 3), callirra (H3 only). Workspace route: krea.
 Five seconds, 16:9, text only. Caps check the API estimate or workspace preflight, not the final bill.
+Scene jobs, seedance-2.5 on krea only: quote and submit also take --duration SECONDS (4 to 30), --reference URL (an https image,
+up to four times) and --draft (Krea's 480p draft, without --resolution). Each is checked against the live schema before any generation call.
 Without --resolution a clip is 720p (768p for H3). A model, resolution and route that video entries does not list
 is refused before any request. An entry that is on is offered for picking; that is not a spending limit.
 Credentials: a key saved with video key set (providers elevenlabs, videorouter, kovapi, callirra), stored encrypted like the chat API keys,
@@ -68,7 +72,28 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
   let resolution;
   if (['quote','submit','status'].includes(args[0])) [args, resolution] = withoutResolution(args);
   const named = resolution === undefined ? {} : {resolution};
+  // The scene options of a Krea quote or submission (docs/work/0035-krea-scene-jobs):
+  // --reference URL, up to four times, and --draft, wherever they stand after the
+  // model. Only their form is checked here, and a message never repeats a value.
+  let references, draft = false;
+  if (['quote','submit'].includes(args[0])) {
+    for (let at = args.indexOf('--reference'); at !== -1; at = args.indexOf('--reference')) {
+      const value = args[at + 1];
+      if (at < 2 || typeof value !== 'string' || !value || value.startsWith('--')) throw new Error('--reference takes one https URL, and is given up to four times.');
+      (references ??= []).push(value);
+      args = [...args.slice(0, at), ...args.slice(at + 2)];
+    }
+    const at = args.indexOf('--draft');
+    if (at !== -1) {
+      if (at < 2 || args.indexOf('--draft', at + 1) !== -1) throw new Error('--draft is given once, after the model.');
+      draft = true;
+      args = [...args.slice(0, at), ...args.slice(at + 1)];
+    }
+  }
   const [action, model, route] = args;
+  if ((references || draft) && route !== 'krea') throw new Error('Reference images and drafts are options of the krea route.');
+  // A duration of five seconds is the fixed clip, and is not a scene field.
+  const scene = {...(durationSeconds !== undefined && durationSeconds !== 5 ? {durationSeconds} : {}), ...(references ? {referenceImages:references} : {}), ...(draft ? {draft:true} : {})};
   if (action === 'list' && args.length === 1) return emit(models);
   if (action === 'settings') {
     const settings = require('./settings');
@@ -110,12 +135,23 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
     const req = client.request(args);
     return emit(client.result(req, await (workspace || client.invoke)(req)));
   }
-  if (route === 'krea' && durationSeconds !== undefined && durationSeconds !== 5) throw new Error('Krea supports only five-second clips here.');
+  if (action === 'upload' && model === 'krea') {
+    const client = require('./workspace');
+    const req = client.request(args);
+    return emit(client.result(req, await (workspace || client.invoke)(req)));
+  }
+  if (action === 'schema' && route === 'krea' && args.length === 3) {
+    if (!models.includes(model)) throw Object.assign(new Error('Unknown video model'), {code:'VIDEO_UNKNOWN_MODEL'});
+    const client = require('./workspace');
+    const req = client.request(args);
+    return emit(client.result(req, await (workspace || client.invoke)(req)));
+  }
+  if (route === 'krea' && durationSeconds !== undefined && durationSeconds !== 5 && model !== 'seedance-2.5') throw new Error('Krea supports only five-second clips here.');
   if (route === 'krea' && ['quote','submit','status'].includes(action)) {
     if (!models.includes(model)) throw Object.assign(new Error('Unknown video model'), {code:'VIDEO_UNKNOWN_MODEL'});
     const client = require('./workspace');
     // A resolution that is not an entry for this model on Krea is refused here, before the helper is started.
-    const req = client.request(args, resolution);
+    const req = client.request(args, resolution, scene);
     return emit({...client.result(req, await (workspace || client.invoke)(req)), ...named});
   }
   if (action === 'quote' && [2,3].includes(args.length)) {

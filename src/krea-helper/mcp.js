@@ -1,7 +1,24 @@
 'use strict';
-const { prepare, parseQuote, modelId } = require('../video/krea-preset');
+const fs = require('node:fs');
+const path = require('node:path');
+const { prepare, parseQuote, modelId, sceneOf, imageType } = require('../video/krea-preset');
+const SCENE = ['durationSeconds', 'referenceImages', 'draft'];
 const ENDPOINT = 'https://api.krea.ai/mcp', VERSION = '2025-06-18', MAX_BYTES = 1024 * 1024;
 const obj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+// A schema as it is reported by `schema`: the same structure without the prose.
+// A property that is itself named "description" is kept: only a schema's own text is dropped.
+function plain(v, names = false, depth = 0) {
+  check(depth <= 16);
+  if (Array.isArray(v)) return v.map(x => plain(x, false, depth + 1));
+  if (!obj(v)) return v;
+  const out = {};
+  for (const [k, x] of Object.entries(v)) {
+    if (!names && k === 'description' && typeof x === 'string') continue;
+    // Defined, not assigned: a property named "__proto__" stays a property.
+    Object.defineProperty(out, k, { value: plain(x, !names && k === 'properties', depth + 1), enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+}
 const own = (v, k) => Object.hasOwn(v, k);
 class WorkspaceError extends Error {
   constructor(code, message) {
@@ -109,6 +126,102 @@ function session(token, fetchImpl) {
     }
   };
 }
+// ---- The upload of one local image (docs/work/0035-krea-scene-jobs) ----
+// The file is named by an absolute path, is an image of a listed type and at
+// most 20 MB, and goes to one https URL on this host and nowhere else.
+const UPLOAD_HOST = 'api.krea.ai', MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+// Checked before anything is sent: the path's form, then the file itself,
+// which must be a regular file and not a link to one.
+function localImage(file) {
+  const type = imageType(file);
+  check(type !== undefined);
+  let stat;
+  try { stat = fs.lstatSync(file); } catch { check(false); }
+  check(stat.isFile() && stat.size > 0 && stat.size <= MAX_UPLOAD_BYTES);
+  return { file, type, size: stat.size };
+}
+// The file's bytes, read from one open handle: what is sent is the file that
+// was measured, and a file that changed since the first check is refused
+// without being read whole.
+function readImage(image) {
+  let handle;
+  try {
+    handle = fs.openSync(image.file, 'r');
+    const stat = fs.fstatSync(handle);
+    check(stat.isFile() && stat.size === image.size);
+    const bytes = Buffer.alloc(image.size + 1);
+    let read = 0;
+    for (let n; read < bytes.length && (n = fs.readSync(handle, bytes, read, bytes.length - read, read)) > 0;) read += n;
+    check(read === image.size);
+    return bytes.subarray(0, read);
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    check(false);
+  } finally {
+    if (handle !== undefined) fs.closeSync(handle);
+  }
+}// An https URL without credentials, or null. With `host`, on exactly that host and its default port.
+function httpsUrl(value, host) {
+  if (typeof value !== 'string' || value.length > 8192 || /[\s\\]/.test(value)) return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password) return null;
+  return host === undefined || (url.hostname === host && url.port === '') ? url : null;
+}
+// Where the file goes. As the live server answered on 4 Dec 2026, the tool's
+// result is one text item that is the URL and nothing else. Any other shape,
+// structured content included, is refused: this is not a general reader.
+function uploadTarget(result) {
+  check(obj(result) && (!own(result, 'isError') || result.isError === false) && !own(result, 'structuredContent'));
+  check(Array.isArray(result.content) && result.content.length === 1 && result.content[0]?.type === 'text' && typeof result.content[0].text === 'string');
+  const url = httpsUrl(result.content[0].text.trim(), UPLOAD_HOST);
+  check(url !== null);
+  return url.href;
+}
+// One POST, never repeated, and without the sign-in token: the URL is its own permission.
+// Its time limit keeps a slow upload inside the 90 seconds the helper is given as a whole.
+async function upload(image, target, fetchImpl) {
+  const bytes = readImage(image);
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: image.type }), path.basename(image.file));
+  let response;
+  try {
+    response = await fetchImpl(target, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(40000) });
+  } catch {
+    check(false);
+  }
+  if (response.status !== 200 && response.status !== 201) {
+    void response.body?.cancel().catch(() => {});
+    check(false);
+  }
+  // As the live server answered on 4 Dec 2026: a short body that is the asset
+  // URL and nothing else, on a krea.ai host. Any other answer is refused.
+  const url = httpsUrl((await smallText(response, 4096)).trim());
+  check(url !== null && url.hostname.endsWith('.krea.ai'));
+  return { assetUrl: url.href };
+}
+// A response body of at most limit bytes, as text.
+async function smallText(response, limit) {
+  check(Number(response.headers.get('content-length') || 0) <= limit && response.body);
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      check(size <= limit);
+      chunks.push(value);
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  } catch (error) {
+    if (error instanceof WorkspaceError) throw error;
+    check(false);
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
 function toolResult(r) {
   check(!own(r, 'isError') || r.isError === false);
   check(Array.isArray(r.content));
@@ -151,26 +264,31 @@ function parseJob(v, id, modelId) {
   return result;
 }
 async function execute(request, token, { fetchImpl = globalThis.fetch } = {}) {
-  check(obj(request) && (request.action === 'balance' || modelId(request.model)));
+  check(obj(request) && (['balance', 'upload'].includes(request.action) || modelId(request.model)));
   if (typeof token !== 'string' || !/^[-A-Za-z0-9._~+/]+=*$/.test(token) || token.length > 16384) throw loginRequired();
   const { action, model, prompt } = request;
-  check(['quote', 'submit', 'status', 'balance'].includes(action));
+  check(['quote', 'submit', 'status', 'balance', 'schema', 'upload'].includes(action));
   const fields = action === 'balance' ? []
+    : action === 'upload' ? ['file']
+    : action === 'schema' ? ['model']
     : action === 'status' ? ['model', 'jobId']
-      : action === 'quote' ? ['model', 'prompt', 'resolution']
-        : ['model', 'prompt', 'resolution', 'maxUnits', 'confirmCharge'];
+      : action === 'quote' ? ['model', 'prompt', 'resolution', ...SCENE]
+        : ['model', 'prompt', 'resolution', ...SCENE, 'maxUnits', 'confirmCharge'];
   keys(request, ['action', ...fields]);
   if (action === 'status') check(jobIdOk(request.jobId));
-  else if (action !== 'balance') check(typeof prompt === 'string' && prompt.trim() && Buffer.byteLength(prompt) <= 32768);
+  else if (action === 'quote' || action === 'submit') check(typeof prompt === 'string' && prompt.trim() && Buffer.byteLength(prompt) <= 32768);
   if (own(request, 'resolution')) check(['480p', '720p', '1080p'].includes(request.resolution) && model !== 'minimax-h3');
   if (action === 'submit') check(request.confirmCharge === true && Number.isFinite(request.maxUnits) && request.maxUnits >= 0);
+  // The scene fields are checked by form here, before anything is sent, and against the live schema below.
+  const scene = action === 'quote' || action === 'submit' ? sceneOf(model, request) : {};
+  const image = action === 'upload' ? localImage(request.file) : null;
   const rpc = session(token, fetchImpl);
   const init = await rpc('initialize', { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: 'dshproxy-krea-helper', version: '1' } });
   check(obj(init.capabilities?.tools) && typeof init.serverInfo?.name === 'string' && typeof init.serverInfo?.version === 'string');
   await rpc('notifications/initialized');
   const catalog = await rpc('tools/list', {});
   check(Array.isArray(catalog.tools) && !own(catalog, 'nextCursor'));
-  const wanted = new Set(['list_models', 'get_model_schema', 'generate_video', 'get_job', 'get_balance']);
+  const wanted = new Set(['list_models', 'get_model_schema', 'generate_video', 'get_job', 'get_balance', 'get_upload_url']);
   const tools = new Map();
   for (const t of catalog.tools) {
     if (!wanted.has(t?.name)) continue;
@@ -199,6 +317,10 @@ async function execute(request, token, { fetchImpl = globalThis.fetch } = {}) {
       compute_units: Object.fromEntries(['total', 'plan', 'purchased', 'free'].map(k => [k, value.compute_units[k]])),
     };
   }
+  if (action === 'upload') {
+    check(tools.has('get_upload_url'));
+    return upload(image, uploadTarget(await rpc('tools/call', { name: 'get_upload_url', arguments: accepts(tools.get('get_upload_url'), {}) })), fetchImpl);
+  }
   if (action === 'status') return parseJob(await call('get_job', { jobId: request.jobId }), request.jobId, id);
   const found = await call('list_models', {});
   check(Array.isArray(found.models) && !own(found, 'nextCursor'));
@@ -206,7 +328,16 @@ async function execute(request, token, { fetchImpl = globalThis.fetch } = {}) {
   check(discovered.includes(id));
   const schemaResult = await call('get_model_schema', { model: id });
   check(schemaResult.model === id);
-  const { input } = prepare(model, prompt, discovered, schemaResult.inputSchema, request.resolution);
+  // The live contract, read and reported: nothing is generated or uploaded.
+  if (action === 'schema') {
+    check(obj(schemaResult.inputSchema));
+    const names = catalog.tools.map(t => t?.name).filter(n => typeof n === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(n)).sort();
+    const report = { tools: names, ...(tools.has('get_upload_url') ? { uploadInput: plain(tools.get('get_upload_url')) } : {}), inputSchema: plain(schemaResult.inputSchema) };
+    // Kept well under the 65,536 bytes the helper may print, so a large schema is refused here and not as an unknown outcome.
+    check(Buffer.byteLength(JSON.stringify(report)) <= 60000);
+    return report;
+  }
+  const { input } = prepare(model, prompt, discovered, schemaResult.inputSchema, request.resolution, scene);
   const args = { model: id, input, preflight: true };
   const quote = parseQuote(await call('generate_video', args));
   if (action === 'quote') return quote;
@@ -232,6 +363,7 @@ async function run(request, token, options) {
       'Exact Krea model not discovered',
       'Live Krea input schema does not support the exact preset',
       'Krea prompt must not be empty',
+      'Unsupported Krea scene request',
     ];
     throw new WorkspaceError('KREA_REFUSED', safe.includes(error?.message) ? error.message : 'Unsupported Krea workspace request or response.');
   }

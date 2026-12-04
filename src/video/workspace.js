@@ -3,10 +3,10 @@ const path = require('node:path');
 const paid = require('./picker/paid-process');
 // Taken once, when this file is loaded.
 const spawn = paid.spawnNow();
-const {parseQuote} = require('./krea-preset');
+const {parseQuote, sceneOf, imageType} = require('./krea-preset');
 const {workspaceClip} = require('./catalog');
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const help = 'Use video quote MODEL krea --prompt "PROMPT" [--resolution R], video submit MODEL krea --max-units COUNT --confirm-charge [--resolution R] "PROMPT", or video status MODEL krea JOB_ID [--resolution R].';
+const help = 'Use video quote MODEL krea --prompt "PROMPT" [--resolution R], video submit MODEL krea --max-units COUNT --confirm-charge [--resolution R] "PROMPT", video status MODEL krea JOB_ID [--resolution R], video schema MODEL krea, or video upload krea FILE.';
 // The request handed to the Krea helper. `args` are the command's words
 // without the --resolution option; `resolution` is that option's value, or
 // undefined when none was named.
@@ -16,13 +16,26 @@ const help = 'Use video quote MODEL krea --prompt "PROMPT" [--resolution R], vid
 // named. A fixed tier has no resolution: it is reached with none, or under
 // the tier's own name, and the helper is sent none. A status check looks a
 // job up by its id, so the resolution is checked and not sent.
-function request(args, resolution) {
+function request(args, resolution, scene={}) {
   const [action,model,,flag,value,confirm,text] = args;
+  // A scene job (docs/work/0035-krea-scene-jobs) is a quote or a submission for
+  // Seedance 2.5. Its fields are checked by form before the helper is started;
+  // the helper checks them again, and against the live schema.
+  const sceneHelp='A scene job is seedance-2.5 on krea: --duration 4 to 30, up to four https --reference URLs, each given once, and --draft without --resolution. No request sent.';
+  const refuseScene=()=>{throw Object.assign(new Error(sceneHelp),{code:'KREA_BAD_REQUEST'});};
+  let fields;
+  try{fields=sceneOf(model,{...scene,resolution});}catch{refuseScene();}
+  if(Object.keys(fields).length && !['quote','submit'].includes(action)) throw Object.assign(new Error('Scene options apply to quote and submit only. No request sent.'),{code:'KREA_BAD_REQUEST'});
+  if(action==='upload' && model==='krea') {
+    if(args.length===3 && imageType(args[2])!==undefined) return {action,file:args[2]};
+    throw Object.assign(new Error('video upload krea FILE takes the absolute path of one local png, jpg, jpeg or webp image. No request sent.'),{code:'KREA_BAD_REQUEST'});
+  }
   if(action==='balance' && args.length===2 && model==='krea') return {action};
+  if(action==='schema' && args.length===3 && args[2]==='krea') return {action,model};
   const named = resolution===undefined ? {} : (({sends}) => sends===undefined ? {} : {resolution:sends})(workspaceClip(model,resolution));
   const validPrompt = x => typeof x==='string' && x.trim() && !x.startsWith('--') && Buffer.byteLength(x)<=16000;
-  if(action==='quote' && args.length===5 && flag==='--prompt' && validPrompt(value)) return {action,model,prompt:value,...named};
-  if(action==='submit' && args.length===7 && flag==='--max-units' && /^\d{1,9}(?:\.\d{1,6})?$/.test(value) && Number(value)>0 && confirm==='--confirm-charge' && validPrompt(text)) return {action,model,prompt:text,maxUnits:Number(value),confirmCharge:true,...named};
+  if(action==='quote' && args.length===5 && flag==='--prompt' && validPrompt(value)) return {action,model,prompt:value,...named,...fields};
+  if(action==='submit' && args.length===7 && flag==='--max-units' && /^\d{1,9}(?:\.\d{1,6})?$/.test(value) && Number(value)>0 && confirm==='--confirm-charge' && validPrompt(text)) return {action,model,prompt:text,maxUnits:Number(value),confirmCharge:true,...named,...fields};
   if(action==='status' && args.length===4 && idPattern.test(flag)) return {action,model,jobId:flag};
   throw Object.assign(new Error(`Krea workspace OAuth requires explicit workspace parameters. ${help} No request sent.`),{code:'KREA_BAD_REQUEST'});
 }
@@ -31,7 +44,17 @@ function result(req,data) {
     if(!data || !data.plan || typeof data.plan.name!=='string' || typeof data.plan.billing_period!=='string' || (!Number.isFinite(data.plan.monthly_compute_units) || data.plan.monthly_compute_units<0) || !data.compute_units || !['total','plan','purchased','free'].every(k=>Number.isFinite(data.compute_units[k])&&data.compute_units[k]>=0)) throw new Error('Invalid Krea balance response.');
     return {plan:{name:data.plan.name,billing_period:data.plan.billing_period,monthly_compute_units:data.plan.monthly_compute_units},compute_units:Object.fromEntries(['total','plan','purchased','free'].map(k=>[k,data.compute_units[k]]))};
   }
+  if(req.action==='upload') {
+    let u;try{u=new URL(data?.assetUrl);}catch{}
+    if(typeof data?.assetUrl!=='string' || !u || u.protocol!=='https:' || u.username || u.password) throw new Error('Invalid Krea upload response.');
+    return {route:'krea',assetUrl:u.href};
+  }
   const origin={model:req.model,route:'krea'};
+  if(req.action==='schema') {
+    const plainObject=x=>x!==null && typeof x==='object' && !Array.isArray(x);
+    if(!plainObject(data) || !Array.isArray(data.tools) || !data.tools.every(n=>typeof n==='string') || !plainObject(data.inputSchema) || (data.uploadInput!==undefined && !plainObject(data.uploadInput))) throw new Error('Invalid Krea schema response.');
+    return {...origin,tools:data.tools,...(data.uploadInput===undefined?{}:{uploadInput:data.uploadInput}),inputSchema:data.inputSchema};
+  }
   if(req.action==='quote') return {...origin,...parseQuote(data),currency:'workspace_compute_units',budgetFlag:'--max-units'};
   if(!data || typeof data.id!=='string' || !idPattern.test(data.id) || (typeof data.status!=='string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(data.status)) || (req.action==='status' && req.jobId!==data.id)) throw new Error('Invalid Krea job response. Do not resubmit automatically.');
   const job={...origin,id:data.id,status:data.status};
