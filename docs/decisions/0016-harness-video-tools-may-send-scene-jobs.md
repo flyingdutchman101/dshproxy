@@ -1,6 +1,6 @@
 # 0016: The Harness video tools may send scene jobs and upload images
 
-Status: **proposed**, not accepted. Date: 2026-12-04. Replaces one sentence of 0015; everything else in 0015 stands.
+Status: **proposed**, not accepted, and **out of date**: it follows draft 1 of the spec (it still has a resolution argument, a live-schema rule, no file hash, and counts a fifth tool). To be rewritten when the spec settles. Date: 2026-12-04. Replaces one sentence of 0015; everything else in 0015 stands.
 
 ## Context
 
