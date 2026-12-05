@@ -1,6 +1,6 @@
 # Spec: scene flows through the Harness tools
 
-Change: `0036-dsh-scene-tools`. Status: **draft 2, not approved. A second review pass found another blocker in the upload path; see the ledger's "Re-plan" before reading on.** Written 2026-12-04. Builds on `0035-krea-scene-jobs` (pull request 29, not merged).
+Change: `0036-dsh-scene-tools`. Status: **draft 2 of what is now release 1b (the tools), not approved, and to be rewritten.** The upload hardening it needed was split off and built as release 1a: see `release-1a.md`. The ledger lists the review findings this draft has not yet taken in. Written 2026-12-04. Builds on `0035-krea-scene-jobs` (pull request 29, not merged).
 
 All paths are from the repository root.
 

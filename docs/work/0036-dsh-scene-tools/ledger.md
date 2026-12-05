@@ -8,8 +8,15 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 |---|---|---|
 | Spec review, pass 1 (simplicity and reuse; design risk) | done | findings below; spec rewritten as draft 2 |
 | Spec review, pass 2 (design risk, because a blocker changed the design) | done: **a second blocker**. By the review rule, no third pass: re-plan with the owner | findings below |
-| Re-plan with the owner | waiting | the two options under "Re-plan" |
-| Decision A (one route or two) | waiting for the owner | `spec.md`, last section |
+| Re-plan with the owner | done, 2026-12-05 | the owner chose "Split it: harden the upload first" |
+| Decision A (one route or two) | done, 2026-12-05 | the owner chose "Tools when present, script otherwise" |
+| **Release 1a** built, test first | done | `release-1a.md`: 7 of 29 red before the change, 29 green after |
+| Release 1a: full suite | done | 1,802 tests, 1,745 pass, 7 fail, 50 skipped; the same seven fail on the baseline |
+| Release 1a: hand mutation check | done | 13 guards weakened one at a time, 13 caught |
+| Release 1a: independent review | done | no critical or high finding; no path found on which a failure after the POST is still a refusal. One medium (only a quote was tested to stay a refusal when its result cannot be handed back) and three low (a test that could pass without reaching its step; two README sentences that said more than the code does; the general help did not name the option). All four fixed; the reviewer's surviving mutant is now caught |
+| Release 1a: secret scan | not run | no scanner on this machine |
+| Release 1a: push and pull request | not asked | |
+| Release 1b (the tools): spec rewritten on top of 1a | not started | pass 2's findings 2 to 11 are its input |
 | Spec approval | not asked | |
 | Plan review | not run | to run after spec approval |
 | S0 spike | not started; needs the owner present | |
@@ -19,7 +26,7 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | S10 live check | not started; needs approval of the spend | |
 | Pull request 29 merged | open, mergeable | https://github.com/flyingdutchman101/dshproxy/pull/29 |
 
-Next step: the owner chooses how to re-plan (below) and answers decision A. The spec is not rewritten again before that.
+Next step: ask the owner whether to push release 1a as a pull request; then rewrite the tools spec (release 1b) on top of it.
 
 ## Spec review, pass 1
 

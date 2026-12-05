@@ -280,7 +280,7 @@ test('the file goes only to one https URL on api.krea.ai; anything else posts no
   await assert.rejects(run(up(), TOKEN, none), { code: 'KREA_REFUSED' });
   assert.equal(none.posts.length, 0); assert.equal(toolCalls(none).length, 0);
 });
-test('an upload answer that is not one https asset URL is refused, and the file is posted once (A5)', async () => {
+test('once the file has been posted, an answer that is not one https asset URL is an unknown outcome and never a refusal; the file is posted once', async () => {
   const answers = [() => plainBody('nope', { status: 500 }), () => new Response(null, { status: 307, headers: { Location: 'https://elsewhere.invalid/' } }),
     () => plainBody('<html>'), () => plainBody(''), () => plainBody(`${ASSET} ${ASSET}`), () => plainBody('x'.repeat(5000)), () => plainBody(`${ASSET}?pad=${'x'.repeat(5000)}`),
     // The JSON object Krea documents for its other upload route was not what this route answered, so it is not read.
@@ -290,7 +290,7 @@ test('an upload answer that is not one https asset URL is refused, and the file 
     () => { throw new Error(`network detail ${TOKEN}`); }];
   for (const upload of answers) {
     const f = fixture({ upload });
-    await assert.rejects(run(up(), TOKEN, f), (error) => error.code === 'KREA_REFUSED' && !`${error.message}${error.stack}`.includes(TOKEN), String(upload));
+    await assert.rejects(run(up(), TOKEN, f), (error) => error.code === 'KREA_UNCERTAIN' && !`${error.message}${error.stack}`.includes(TOKEN), String(upload));
     assert.equal(f.posts.length, 1, String(upload));
   }
   const spaced = fixture({ upload: () => plainBody(`${ASSET}\n`) });
@@ -373,12 +373,16 @@ test('a network or device path is not a local file: it is refused before the fil
     await refusedBeforeHelper(['upload', 'krea', file], /absolute path/);
   }
 });
-test('a file that changes after it was checked is not uploaded', async () => {
+// Changed by 0036, release 1a. Before it, the file was read after Krea had been asked for an address, and a
+// file edited in between was refused. Now the file is read once, before anything is asked of Krea, and those
+// bytes are the ones hashed and the ones posted: an edit made afterwards cannot reach the upload.
+test('what is posted is what was read before Krea was asked: a file edited meanwhile does not change it', async () => {
   for (const [name, edit] of [['grew.png', (file) => fs.appendFileSync(file, 'more')], ['shrank.png', (file) => fs.truncateSync(file, 3)], ['gone.png', (file) => fs.rmSync(file)]]) {
     const file = path.join(folder, name); fs.writeFileSync(file, PNG);
     const f = fixture({ change: ({ name: tool }) => { if (tool === 'get_upload_url') edit(file); } });
-    await assert.rejects(run(up(file), TOKEN, f), { code: 'KREA_REFUSED' }, name);
-    assert.equal(f.posts.length, 0, name);
+    assert.deepEqual(await run(up(file), TOKEN, f), { assetUrl: ASSET }, name);
+    assert.equal(f.posts.length, 1, name);
+    assert.deepEqual(Buffer.from(await f.posts[0].opts.body.get('file').arrayBuffer()), PNG, name);
   }
 });
 test('a schema read keeps a property with an awkward name and refuses an answer too large to hand back', async () => {
@@ -389,4 +393,69 @@ test('a schema read keeps a property with an awkward name and refuses an answer 
   assert.equal(Object.getPrototypeOf(result.inputSchema.properties), Object.prototype);
   const big = fixture({ change: ({ name, message }) => { if (name === 'get_model_schema') message.result.structuredContent.inputSchema.properties.prompt.enum = Array.from({ length: 4000 }, (_, i) => `value-number-${i}`); } });
   await assert.rejects(run({ action: 'schema', model: 'seedance-2.5' }, TOKEN, big), { code: 'KREA_REFUSED' });
+});
+
+// ---- 0036, release 1a: an upload bound to a hash, and honest outcomes ----
+const crypto = require('node:crypto');
+const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const posted = async (f) => Buffer.from(await f.posts[0].opts.body.get('file').arrayBuffer());
+
+test('an upload given the hash of the approved file posts exactly those bytes', async () => {
+  const f = fixture();
+  assert.deepEqual(await run(up(image, { sha256: sha(PNG) }), TOKEN, f), { assetUrl: ASSET });
+  assert.equal(f.posts.length, 1);
+  assert.equal(sha(await posted(f)), sha(PNG));
+});
+test('a file that is not the approved one, or a hash that is not one, is refused before anything is asked of Krea', async () => {
+  const other = Buffer.from(PNG); other[8] = 0x02; // the same size, other bytes
+  const swapped = path.join(folder, 'swapped.png'); fs.writeFileSync(swapped, other);
+  const requests = [up(swapped, { sha256: sha(PNG) }), up(image, { sha256: sha(other) }), up(image, { sha256: sha(PNG).toUpperCase() }), up(image, { sha256: sha(PNG).slice(1) }),
+    up(image, { sha256: `${sha(PNG)}0` }), up(image, { sha256: 42 }), up(image, { sha256: null }), up(image, { sha256: '' }), up(image, { sha256: [sha(PNG)] })];
+  for (const request of requests) {
+    const f = fixture();
+    await assert.rejects(run(request, TOKEN, f), { code: 'KREA_REFUSED' }, JSON.stringify(request));
+    assert.equal(f.calls.length, 0, `no request to Krea: ${JSON.stringify(request)}`); assert.equal(f.posts.length, 0, 'nothing is posted');
+  }
+});
+test('a failure at any step before the file is posted is a refusal, and nothing was posted', async () => {
+  const steps = { initialize: ({ r }) => r.method === 'initialize', 'tools/list': ({ r }) => r.method === 'tools/list', get_upload_url: ({ name }) => name === 'get_upload_url' };
+  for (const [step, isStep] of Object.entries(steps)) {
+    let reached = false;
+    const f = fixture({ change: (call) => { if (!isStep(call)) return undefined; reached = true; return plainBody('nope', { status: 500 }); } });
+    await assert.rejects(run(up(image, { sha256: sha(PNG) }), TOKEN, f), { code: 'KREA_REFUSED' }, step);
+    assert.ok(reached, `the failure was made at ${step}`);
+    assert.equal(f.posts.length, 0, step);
+  }
+});
+test('the helper process reports an upload whose answer it cannot hand back as an unknown outcome', async () => {
+  const { main } = require('../bin/dshproxy-krea');
+  const { Readable } = require('node:stream');
+  const makeStore = () => ({ load: async () => ({ accessToken: TOKEN, resource: MCP, expiresAt: Date.now() + 120000 }) });
+  const io = (run) => ({ args: [], input: Readable.from([JSON.stringify(up())]), makeStore, output: () => assert.fail('nothing is printed'), run });
+  for (const result of [{ assetUrl: ASSET, token: 'x' }, { assetUrl: `${ASSET}?t=${TOKEN}` }, 'text'])
+    await assert.rejects(main(io(async () => result)), /^Error: KREA_UNCERTAIN$/, JSON.stringify(result));
+  // A refusal made before the file was posted stays a refusal; so does a quote that cannot be handed back.
+  await assert.rejects(main(io(async () => { throw Object.assign(new Error('x'), { code: 'KREA_REFUSED' }); })), /^Error: KREA_REFUSED$/);
+  for (const action of ['quote', 'status', 'balance', 'schema'])
+    await assert.rejects(main({ ...io(async () => 'text'), input: Readable.from([JSON.stringify({ action })]) }), /^Error: KREA_REFUSED$/, action);
+  await assert.rejects(main({ ...io(async () => 'text'), input: Readable.from([JSON.stringify({ action: 'submit' })]) }), /^Error: KREA_UNCERTAIN$/);
+});
+test('the command hands a hash to the helper, and a malformed one starts no helper', async () => {
+  const hash = sha(PNG);
+  const { seen, printed } = await cli(['upload', 'krea', image, '--sha256', hash], { assetUrl: ASSET });
+  assert.deepEqual(seen, [{ action: 'upload', file: image, sha256: hash }]);
+  assert.deepEqual(printed, { route: 'krea', assetUrl: ASSET });
+  for (const extra of [['--sha256'], ['--sha256', hash.toUpperCase()], ['--sha256', hash.slice(1)], ['--sha256', hash, 'more'], ['--hash', hash], [hash]])
+    await refusedBeforeHelper(['upload', 'krea', image, ...extra], (error) => error.code === 'KREA_BAD_REQUEST' && /sha256/i.test(error.message) && !error.message.includes(hash.slice(1)));
+});
+test('an upload whose answer the command cannot read is an unknown outcome', async () => {
+  for (const answer of [{ assetUrl: 'http://app-uploads.krea.ai/a.png' }, { assetUrl: 'https://user:pw@app-uploads.krea.ai/a.png' }, { assetUrl: 42 }, {}])
+    await assert.rejects(command(['upload', 'krea', image], () => assert.fail('nothing is printed'), { workspace: async () => answer }), { code: 'KREA_UNCERTAIN' }, JSON.stringify(answer));
+});
+test('a scene option the command cannot read is refused with a code, so a caller can tell that nothing was sent', async () => {
+  const base = ['quote', 'seedance-2.5', 'krea', '--prompt', prompt];
+  for (const extra of [['--duration', '100'], ['--duration', 'ten'], ['--duration'], ['--duration', '10', '--duration', '10'], ['--reference'], ['--draft', '--draft']])
+    await refusedBeforeHelper([...base, ...extra], { code: 'KREA_BAD_REQUEST' });
+  await refusedBeforeHelper(['quote', 'seedance-2.5', 'videorouter', '--draft'], { code: 'KREA_BAD_REQUEST' });
+  await refusedBeforeHelper(['quote', 'seedance-2.5', 'videorouter', '--reference', U1], { code: 'KREA_BAD_REQUEST' });
 });

@@ -6,7 +6,7 @@ const spawn = paid.spawnNow();
 const {parseQuote, sceneOf, imageType} = require('./krea-preset');
 const {workspaceClip} = require('./catalog');
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
-const help = 'Use video quote MODEL krea --prompt "PROMPT" [--resolution R], video submit MODEL krea --max-units COUNT --confirm-charge [--resolution R] "PROMPT", video status MODEL krea JOB_ID [--resolution R], video schema MODEL krea, or video upload krea FILE.';
+const help = 'Use video quote MODEL krea --prompt "PROMPT" [--resolution R], video submit MODEL krea --max-units COUNT --confirm-charge [--resolution R] "PROMPT", video status MODEL krea JOB_ID [--resolution R], video schema MODEL krea, or video upload krea FILE [--sha256 HEX].';
 // The request handed to the Krea helper. `args` are the command's words
 // without the --resolution option; `resolution` is that option's value, or
 // undefined when none was named.
@@ -28,7 +28,9 @@ function request(args, resolution, scene={}) {
   if(Object.keys(fields).length && !['quote','submit'].includes(action)) throw Object.assign(new Error('Scene options apply to quote and submit only. No request sent.'),{code:'KREA_BAD_REQUEST'});
   if(action==='upload' && model==='krea') {
     if(args.length===3 && imageType(args[2])!==undefined) return {action,file:args[2]};
-    throw Object.assign(new Error('video upload krea FILE takes the absolute path of one local png, jpg, jpeg or webp image. No request sent.'),{code:'KREA_BAD_REQUEST'});
+    // With the hash of the file the user approved, the helper uploads those bytes or nothing.
+    if(args.length===5 && imageType(args[2])!==undefined && args[3]==='--sha256' && /^[0-9a-f]{64}$/.test(args[4])) return {action,file:args[2],sha256:args[4]};
+    throw Object.assign(new Error('video upload krea FILE [--sha256 HEX] takes the absolute path of one local png, jpg, jpeg or webp image and, with --sha256, the SHA-256 of that file as 64 lower-case hex digits. No request sent.'),{code:'KREA_BAD_REQUEST'});
   }
   if(action==='balance' && args.length===2 && model==='krea') return {action};
   if(action==='schema' && args.length===3 && args[2]==='krea') return {action,model};
@@ -46,7 +48,8 @@ function result(req,data) {
   }
   if(req.action==='upload') {
     let u;try{u=new URL(data?.assetUrl);}catch{}
-    if(typeof data?.assetUrl!=='string' || !u || u.protocol!=='https:' || u.username || u.password) throw new Error('Invalid Krea upload response.');
+    // The helper answered, so the file was posted: an answer that cannot be read leaves the outcome unknown.
+    if(typeof data?.assetUrl!=='string' || !u || u.protocol!=='https:' || u.username || u.password) throw Object.assign(new Error('Invalid Krea upload response. The file may be in the workspace; not retried.'),{code:'KREA_UNCERTAIN'});
     return {route:'krea',assetUrl:u.href};
   }
   const origin={model:req.model,route:'krea'};
