@@ -17,8 +17,8 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | Release 1a: secret scan | not run | no scanner on this machine |
 | Release 1a: push and pull request | done, 2026-12-05 | the owner chose "Push and open a pull request onto pull request 29's branch"; https://github.com/flyingdutchman101/dshproxy/pull/30, not merged |
 | Can the question be asked in the owner's session | **yes**, seen 2026-12-06 | see "The session check" below |
-| Release 1b (the tools): spec rewritten on top of 1a | done: draft 3 | `spec.md`, `plan.md`, decision 0016; takes in findings 2 to 11 of pass 2 |
-| Release 1b: spec review, new round (two lenses) | running | |
+| Release 1b (the tools): spec rewritten on top of 1a | done: draft 4 | `spec.md`, `plan.md`, decision 0016 |
+| Release 1b: spec review, new round (two lenses, on draft 3) | done: no blocker | 6 major and 9 smaller findings, all taken into draft 4; listed below |
 | Release 1b: spec approval | not asked | |
 | Spec approval | not asked | |
 | Plan review | not run | to run after spec approval |
@@ -29,7 +29,7 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | S10 live check | not started; needs approval of the spend | |
 | Pull request 29 merged | open, mergeable | https://github.com/flyingdutchman101/dshproxy/pull/29 |
 
-Next step: collect the two review lenses on draft 3, fix what holds, then ask the owner to approve the spec.
+Next step: the owner approves draft 4, or changes it. Then the plan review, then slice S0.
 
 ## Spec review, pass 1
 
@@ -78,6 +78,28 @@ Both blockers, and five of the eight major findings of pass 2, are in the upload
 - **Keep release 1 whole** and rewrite the spec a third time with these rulings.
 
 Recommended: split. The tools' promises ("not sent", "this file") can only be as exact as the helper's codes, and those are not there yet.
+
+## Spec review of draft 3, 2026-12-06
+
+Lenses: simplicity and reuse (Z), design risk (D). No blocker, so no further pass. Also used: a read of the installed Harness file-service sources by a scout (F).
+
+| # | Finding | Ruling |
+|---|---|---|
+| F | The Harness confines writes only; every sandbox mode permits reading. "The session's file policy decides what may be read" promised a control that does not exist | accepted: the spec says so, invents no read policy, and shows the file's full real path in the question |
+| Z1 major | "Not in scope" says limits are not copied; a criterion has the plugin check type and count | accepted: three upload checks are kept on purpose and named as the exception, so the user is not asked about a file that will be refused |
+| D1 major | A file name can hold backticks, bidirectional marks or control characters and pose as question text | accepted: such names are refused by the rule the prompt has; paths are shown in a code fence (criterion 7) |
+| D2 major | It was not said that an upload call is made the way a submission is; a cancellation mid-upload would be reported as "nothing sent" | accepted: after the runner started, a cancellation, a timeout or a broken answer is `uncertain` (criterion 9) |
+| D3 major | The runner's upload table was not spelled out; "the codes a refused quote uses" invited copying a table that is wrong for uploads; criteria 8 and 11 named codes that contradicted each other | accepted: the table is item 7; not-sent codes are listed under "Terms"; a missing capability is `ROOT_INVALID`; upload is offered when a model is enabled on `krea` (criterion 10) |
+| D4 major | Nothing showed the file service applies a session's policy, or that its bytes equal the file's | accepted: there is no read policy (F); the first slice compares the hash of the service's bytes with the file's. The fallback is removed (Z4): a failure is a re-plan point |
+| D5 major | No criterion checked what the upload question shows; the hash criterion was circular; nothing tested a reference across sessions | accepted: criteria 7, 8 and 12, with expected values computed in the test |
+| Z2 | The fixed model list duplicates the command's checks | accepted in part: kept, with its reason stated (no prompt is sent to Krea for a quote that will be refused) |
+| Z3, D7 | `capabilities` is a list to maintain for a rare case; words were not tied to operations | accepted in part: kept, with its reason, the word for each operation, and fail-closed rules (criterion 14) |
+| Z5 | The simpler design, `video_submit` taking local paths, was not discussed | accepted: recorded under rejected alternatives with the reason |
+| Z6, Z7 | A regex and test line numbers in the wrong place; the exit condition named no repository | accepted |
+| D6 | Whether `duration_seconds: 5` or `draft: false` make a scene job | accepted: defined; they are the fixed clip (criterion 1) |
+| D8 | The busy flag was described more narrowly than it works | accepted: one flag, held for the whole call |
+
+Rejected: none.
 
 ## The session check, 2026-12-06
 

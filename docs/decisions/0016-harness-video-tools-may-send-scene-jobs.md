@@ -1,6 +1,6 @@
 # 0016: The Harness video tools may send scene jobs and upload images
 
-Status: **proposed**, not accepted. Date: 2026-12-06. Replaces one sentence of 0015; everything else in 0015 stands. Follows draft 3 of `docs/work/0036-dsh-scene-tools/spec.md`.
+Status: **proposed**, not accepted. Date: 2026-12-06. Replaces one sentence of 0015; everything else in 0015 stands. Follows draft 4 of `docs/work/0036-dsh-scene-tools/spec.md`.
 
 ## Context
 
@@ -12,10 +12,11 @@ A film flow run on 2026-12-04 sent eight scene jobs from a Harness session. Beca
 
 1. `video_quote` and `video_submit` accept a duration, reference addresses and a draft flag for `seedance-2.5` on `krea`. That pair is a fixed list in the plugin; the helper's check against the live schema stays the authority. Without those arguments the tools send the fixed clip, and ask the same question, exactly as before.
 2. A reference must be an address that `video_upload` returned in this run of the Harness. The plugin is narrower here than the command line, which takes any `https` address.
-3. A seventh tool, `video_upload`, sends one to four local images to the signed-in workspace. It reads each file through the session's file service, asks one question that names each file, its size and the start of its SHA-256, and passes the full hash to the helper, which uploads those bytes or nothing.
+3. A seventh tool, `video_upload`, sends one to four local images to the signed-in workspace. It reads each file through the Harness file service, asks one question that shows each file's real path, its size and the start of its SHA-256, and passes the full hash to the helper, which uploads those bytes or nothing. The Harness does not restrict what a session may read, and the plugin adds no read policy of its own: the question is the control.
 4. The approval question of a scene submission shows the duration, the quality and each reference by file name, short hash and address. What it shows and what is sent come from one checked copy of the request.
-5. The plugin's code set grows by one code, for an upload whose outcome is unknown. The question ids grow by one.
-6. The chat picker keeps the fixed clip.
+5. The plugin's code set grows by one code, `UPLOAD_UNCERTAIN`. The question ids grow by one, `dshproxy-video-upload`.
+6. The checkout names what it can do in a `capabilities` list, and the runner refuses a scene job or an upload on a checkout that does not name it, without calling the command.
+7. The chat picker keeps the fixed clip.
 
 ## What does not change
 
