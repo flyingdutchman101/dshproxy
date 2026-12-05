@@ -1,6 +1,6 @@
 # Ledger: scene flows through the Harness tools
 
-Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-jobs` (63be64f), local only. Started 2026-12-04.
+Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-jobs` (63be64f), pushed on 2026-12-05 as pull request 30. Started 2026-12-04.
 
 ## Gates
 
@@ -15,7 +15,7 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | Release 1a: hand mutation check | done | 13 guards weakened one at a time, 13 caught |
 | Release 1a: independent review | done | no critical or high finding; no path found on which a failure after the POST is still a refusal. One medium (only a quote was tested to stay a refusal when its result cannot be handed back) and three low (a test that could pass without reaching its step; two README sentences that said more than the code does; the general help did not name the option). All four fixed; the reviewer's surviving mutant is now caught |
 | Release 1a: secret scan | not run | no scanner on this machine |
-| Release 1a: push and pull request | not asked | |
+| Release 1a: push and pull request | done, 2026-12-05 | the owner chose "Push and open a pull request onto pull request 29's branch"; https://github.com/flyingdutchman101/dshproxy/pull/30, not merged |
 | Release 1b (the tools): spec rewritten on top of 1a | not started | pass 2's findings 2 to 11 are its input |
 | Spec approval | not asked | |
 | Plan review | not run | to run after spec approval |
@@ -26,7 +26,7 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | S10 live check | not started; needs approval of the spend | |
 | Pull request 29 merged | open, mergeable | https://github.com/flyingdutchman101/dshproxy/pull/29 |
 
-Next step: ask the owner whether to push release 1a as a pull request; then rewrite the tools spec (release 1b) on top of it.
+Next step: rewrite the tools spec (release 1b) on top of release 1a, taking in findings 2 to 11 of review pass 2; run both review lenses on it; then ask the owner for approval and for a few minutes at the screen for slice S0.
 
 ## Spec review, pass 1
 
