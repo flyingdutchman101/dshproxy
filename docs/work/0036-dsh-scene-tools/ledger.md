@@ -16,7 +16,10 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | Release 1a: independent review | done | no critical or high finding; no path found on which a failure after the POST is still a refusal. One medium (only a quote was tested to stay a refusal when its result cannot be handed back) and three low (a test that could pass without reaching its step; two README sentences that said more than the code does; the general help did not name the option). All four fixed; the reviewer's surviving mutant is now caught |
 | Release 1a: secret scan | not run | no scanner on this machine |
 | Release 1a: push and pull request | done, 2026-12-05 | the owner chose "Push and open a pull request onto pull request 29's branch"; https://github.com/flyingdutchman101/dshproxy/pull/30, not merged |
-| Release 1b (the tools): spec rewritten on top of 1a | not started | pass 2's findings 2 to 11 are its input |
+| Can the question be asked in the owner's session | **yes**, seen 2026-12-06 | see "The session check" below |
+| Release 1b (the tools): spec rewritten on top of 1a | done: draft 3 | `spec.md`, `plan.md`, decision 0016; takes in findings 2 to 11 of pass 2 |
+| Release 1b: spec review, new round (two lenses) | running | |
+| Release 1b: spec approval | not asked | |
 | Spec approval | not asked | |
 | Plan review | not run | to run after spec approval |
 | S0 spike | not started; needs the owner present | |
@@ -26,7 +29,7 @@ Change: `0036-dsh-scene-tools`. Branch `dsh-scene-tools`, cut from `krea-scene-j
 | S10 live check | not started; needs approval of the spend | |
 | Pull request 29 merged | open, mergeable | https://github.com/flyingdutchman101/dshproxy/pull/29 |
 
-Next step: rewrite the tools spec (release 1b) on top of release 1a, taking in findings 2 to 11 of review pass 2; run both review lenses on it; then ask the owner for approval and for a few minutes at the screen for slice S0.
+Next step: collect the two review lenses on draft 3, fix what holds, then ask the owner to approve the spec.
 
 ## Spec review, pass 1
 
@@ -75,6 +78,16 @@ Both blockers, and five of the eight major findings of pass 2, are in the upload
 - **Keep release 1 whole** and rewrite the spec a third time with these rulings.
 
 Recommended: split. The tools' promises ("not sent", "this file") can only be as exact as the helper's codes, and those are not there yet.
+
+## The session check, 2026-12-06
+
+Asked for by the owner ("Ok go") after being told what it was. One call of today''s `video_submit` (`seedance-2.5`, `krea`, a 30-word test prompt) in the owner''s session, which rejects approval prompts automatically.
+
+- The approval card appeared. The owner pressed "Generate once". **I had told the owner the check would cost nothing and asked for "Do not generate"; one job was sent instead**, with a cap of 856 units. The owner confirmed afterwards that they pressed it themselves.
+- So: `userQuestions.ask` works in a session with that setting, and a tool-asked approval reaches the user.
+- The job completed in under four minutes: 1280x720, 121 frames. The clip is saved outside this repository.
+- Not done: two calls in one step (it would only repeat the sentence of 2026-12-04 without a code; it is part of the live check, after the code is carried); a question with a long prompt and four references (the tools cannot show references yet).
+- The workspace balance read 79,254.74 afterwards. It was 89,083.11 after the last job of 2026-12-04. This job accounts for at most 856 of the difference; nothing else was sent from this work in between.
 
 ## What this rests on
 
