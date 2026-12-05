@@ -22,7 +22,8 @@ async function main({args=process.argv.slice(2),input=process.stdin,output=s=>pr
   if(args.length===1 && args[0]==='status'){let state={signedIn:false};try{state=await status(makeStore());}catch{}output(JSON.stringify(state));return;}
   if(args.length)refuse();const request=await readRequest(input);const token=await access(makeStore());
   let result;try{result=await run(request,token);}catch(e){const c=e?.code||e?.message;if(codes.has(c))throw Error(c);throw Error(request.action==='submit'?'KREA_UNCERTAIN':'KREA_REFUSED');}
-  const unsafe=()=>{throw Error(request.action==='submit'?'KREA_UNCERTAIN':'KREA_REFUSED')};
+  // A submission or an upload that returned has happened: a result that cannot be handed back leaves its outcome unknown.
+  const unsafe=()=>{throw Error(['submit','upload'].includes(request.action)?'KREA_UNCERTAIN':'KREA_REFUSED')};
   try {
     const json=JSON.stringify(result,(k,v)=>{if(k.includes(token) || /(?:token|authorization|secret|credential)/i.test(k) || typeof v==='string'&&v.includes(token))unsafe();return v;});
     if(!json || json[0]!=='{' || Buffer.byteLength(json)>65536)unsafe();output(json);

@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { prepare, parseQuote, modelId, sceneOf, imageType } = require('../video/krea-preset');
@@ -132,17 +133,27 @@ function session(token, fetchImpl) {
 const UPLOAD_HOST = 'api.krea.ai', MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 // Checked before anything is sent: the path's form, then the file itself,
 // which must be a regular file and not a link to one.
-function localImage(file) {
+//
+// The file is read here, once, before anything is asked of Krea. These bytes
+// are the ones that are hashed and the ones that are posted, so a file edited
+// or replaced afterwards cannot reach the upload (docs/work/0036-dsh-scene-tools).
+// With `sha256`, the 64 lower-case hex digits of the file the user approved,
+// any other bytes are refused.
+function localImage(file, sha256) {
   const type = imageType(file);
   check(type !== undefined);
+  check(sha256 === undefined || (typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256)));
   let stat;
   try { stat = fs.lstatSync(file); } catch { check(false); }
   check(stat.isFile() && stat.size > 0 && stat.size <= MAX_UPLOAD_BYTES);
-  return { file, type, size: stat.size };
+  const image = { file, type, size: stat.size };
+  const bytes = readImage(image);
+  check(sha256 === undefined || crypto.createHash('sha256').update(bytes).digest('hex') === sha256);
+  return { ...image, bytes };
 }
-// The file's bytes, read from one open handle: what is sent is the file that
-// was measured, and a file that changed since the first check is refused
-// without being read whole.
+// The file's bytes, read from one open handle: what is read is the file that
+// was measured, and a file that changed since that check is refused without
+// being read whole.
 function readImage(image) {
   let handle;
   try {
@@ -180,25 +191,27 @@ function uploadTarget(result) {
 }
 // One POST, never repeated, and without the sign-in token: the URL is its own permission.
 // Its time limit keeps a slow upload inside the 90 seconds the helper is given as a whole.
+//
+// Everything before the POST is a refusal: nothing has left this machine.
+// From the POST on, the bytes may have: a failed request, an error status or
+// an answer that cannot be read is an unknown outcome, never a refusal.
 async function upload(image, target, fetchImpl) {
-  const bytes = readImage(image);
   const form = new FormData();
-  form.append('file', new Blob([bytes], { type: image.type }), path.basename(image.file));
-  let response;
+  form.append('file', new Blob([image.bytes], { type: image.type }), path.basename(image.file));
   try {
-    response = await fetchImpl(target, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(40000) });
+    const response = await fetchImpl(target, { method: 'POST', body: form, redirect: 'error', signal: AbortSignal.timeout(40000) });
+    if (response.status !== 200 && response.status !== 201) {
+      void response.body?.cancel().catch(() => {});
+      check(false);
+    }
+    // As the live server answered on 4 Dec 2026: a short body that is the asset
+    // URL and nothing else, on a krea.ai host. Any other answer is not read.
+    const url = httpsUrl((await smallText(response, 4096)).trim());
+    check(url !== null && url.hostname.endsWith('.krea.ai'));
+    return { assetUrl: url.href };
   } catch {
-    check(false);
+    throw new WorkspaceError('KREA_UNCERTAIN', 'The upload was started and no verified answer came back. The file may be in the workspace. No retry.');
   }
-  if (response.status !== 200 && response.status !== 201) {
-    void response.body?.cancel().catch(() => {});
-    check(false);
-  }
-  // As the live server answered on 4 Dec 2026: a short body that is the asset
-  // URL and nothing else, on a krea.ai host. Any other answer is refused.
-  const url = httpsUrl((await smallText(response, 4096)).trim());
-  check(url !== null && url.hostname.endsWith('.krea.ai'));
-  return { assetUrl: url.href };
 }
 // A response body of at most limit bytes, as text.
 async function smallText(response, limit) {
@@ -269,7 +282,7 @@ async function execute(request, token, { fetchImpl = globalThis.fetch } = {}) {
   const { action, model, prompt } = request;
   check(['quote', 'submit', 'status', 'balance', 'schema', 'upload'].includes(action));
   const fields = action === 'balance' ? []
-    : action === 'upload' ? ['file']
+    : action === 'upload' ? ['file', 'sha256']
     : action === 'schema' ? ['model']
     : action === 'status' ? ['model', 'jobId']
       : action === 'quote' ? ['model', 'prompt', 'resolution', ...SCENE]
@@ -281,7 +294,7 @@ async function execute(request, token, { fetchImpl = globalThis.fetch } = {}) {
   if (action === 'submit') check(request.confirmCharge === true && Number.isFinite(request.maxUnits) && request.maxUnits >= 0);
   // The scene fields are checked by form here, before anything is sent, and against the live schema below.
   const scene = action === 'quote' || action === 'submit' ? sceneOf(model, request) : {};
-  const image = action === 'upload' ? localImage(request.file) : null;
+  const image = action === 'upload' ? localImage(request.file, request.sha256) : null;
   const rpc = session(token, fetchImpl);
   const init = await rpc('initialize', { protocolVersion: VERSION, capabilities: {}, clientInfo: { name: 'dshproxy-krea-helper', version: '1' } });
   check(obj(init.capabilities?.tools) && typeof init.serverInfo?.name === 'string' && typeof init.serverInfo?.version === 'string');

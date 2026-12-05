@@ -12,7 +12,8 @@ const help = `dshproxy video list
   video submit MODEL krea --max-units COUNT --confirm-charge [--resolution R] "PROMPT"
   video balance krea                     Read workspace units
   video schema MODEL krea                Read the live tool list and the model's input schema (generates nothing)
-  video upload krea FILE                 Upload one local image (png, jpg, webp; 20 MB at most), print its asset URL
+  video upload krea FILE [--sha256 HEX]  Upload one local image (png, jpg, webp; 20 MB at most), print its asset URL.
+                                         With --sha256, only a file with exactly that hash is uploaded
   video submit MODEL ROUTE --max-usd AMOUNT --confirm-charge [--resolution R] "PROMPT"
   video submit minimax-h3 callirra --max-credits COUNT --confirm-charge [--resolution R] "PROMPT"
   video status MODEL ROUTE JOB_ID [--resolution R]  Check once, never resubmit
@@ -65,7 +66,7 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
   let durationSeconds;
   if (['quote','submit','status'].includes(args[0]) && args.includes('--duration')) {
     const at = args.indexOf('--duration');
-    if (at < 2 || args.indexOf('--duration', at+1) !== -1 || !/^\d{1,2}$/.test(args[at+1] || '')) throw new Error('--duration takes one integer number of seconds.');
+    if (at < 2 || args.indexOf('--duration', at+1) !== -1 || !/^\d{1,2}$/.test(args[at+1] || '')) throw Object.assign(new Error('--duration takes one integer number of seconds. No request sent.'), {code:'KREA_BAD_REQUEST'});
     durationSeconds = Number(args[at+1]);
     args = [...args.slice(0,at), ...args.slice(at+2)];
   }
@@ -79,19 +80,19 @@ async function run(args, out, {env=process.env, fetchImpl=globalThis.fetch, work
   if (['quote','submit'].includes(args[0])) {
     for (let at = args.indexOf('--reference'); at !== -1; at = args.indexOf('--reference')) {
       const value = args[at + 1];
-      if (at < 2 || typeof value !== 'string' || !value || value.startsWith('--')) throw new Error('--reference takes one https URL, and is given up to four times.');
+      if (at < 2 || typeof value !== 'string' || !value || value.startsWith('--')) throw Object.assign(new Error('--reference takes one https URL, and is given up to four times. No request sent.'), {code:'KREA_BAD_REQUEST'});
       (references ??= []).push(value);
       args = [...args.slice(0, at), ...args.slice(at + 2)];
     }
     const at = args.indexOf('--draft');
     if (at !== -1) {
-      if (at < 2 || args.indexOf('--draft', at + 1) !== -1) throw new Error('--draft is given once, after the model.');
+      if (at < 2 || args.indexOf('--draft', at + 1) !== -1) throw Object.assign(new Error('--draft is given once, after the model. No request sent.'), {code:'KREA_BAD_REQUEST'});
       draft = true;
       args = [...args.slice(0, at), ...args.slice(at + 1)];
     }
   }
   const [action, model, route] = args;
-  if ((references || draft) && route !== 'krea') throw new Error('Reference images and drafts are options of the krea route.');
+  if ((references || draft) && route !== 'krea') throw Object.assign(new Error('Reference images and drafts are options of the krea route. No request sent.'), {code:'KREA_BAD_REQUEST'});
   // A duration of five seconds is the fixed clip, and is not a scene field.
   const scene = {...(durationSeconds !== undefined && durationSeconds !== 5 ? {durationSeconds} : {}), ...(references ? {referenceImages:references} : {}), ...(draft ? {draft:true} : {})};
   if (action === 'list' && args.length === 1) return emit(models);
